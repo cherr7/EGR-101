@@ -17,7 +17,40 @@ usb_queue=$(lpstat -v 2>/dev/null | awk -v m="${model}" '
   /^device for / && ($4 ~ /^(ippusb|usb):/) && index($4, m) {sub(":", "", $3); print $3; exit}')
 name="${usb_queue:-Brother_${model//-/_}}_Raw"
 
-lpadmin -p "$name" -E -v "$uri" -m raw -D "Brother ${model} (labels, app only)" \
-  -o printer-error-policy=retry-job
+# macOS no longer creates "raw" queues (lpadmin -m raw is refused). A queue with this minimal PPD works:
+# the app submits with `lp -o raw`, which skips every filter, so the bytes reach the printer untouched.
+ppd=$(mktemp -t ql-labels).ppd
+cat > "$ppd" <<PPD
+*PPD-Adobe: "4.3"
+*FormatVersion: "4.3"
+*FileVersion: "1.0"
+*LanguageVersion: English
+*LanguageEncoding: ISOLatin1
+*PCFileName: "QLRAW.PPD"
+*Manufacturer: "Brother"
+*Product: "(${model})"
+*ModelName: "Brother ${model} labels (app only)"
+*ShortNickName: "${model} labels (app only)"
+*NickName: "Brother ${model} labels (app only)"
+*PSVersion: "(3010.000) 0"
+*LanguageLevel: "3"
+*ColorDevice: False
+*DefaultColorSpace: Gray
+*FileSystem: False
+*Throughput: "1"
+*cupsVersion: 2.2
+*cupsFilter2: "application/vnd.cups-raw application/octet-stream 0 -"
+*OpenUI *PageSize: PickOne
+*DefaultPageSize: DK1209
+*PageSize DK1209: ""
+*CloseUI: *PageSize
+*DefaultImageableArea: DK1209
+*ImageableArea DK1209: "0 0 176 82"
+*DefaultPaperDimension: DK1209
+*PaperDimension DK1209: "176 82"
+PPD
+lpadmin -p "$name" -E -v "$uri" -P "$ppd" -D "Brother ${model} (labels, app only)" \
+  -o printer-error-policy=retry-job 2>&1 | grep -v "Printer drivers are deprecated" || true
+rm -f "$ppd"
 echo "Created $name -> $uri"
 lpstat -v "$name"

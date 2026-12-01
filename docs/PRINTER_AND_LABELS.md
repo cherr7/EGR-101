@@ -38,7 +38,9 @@ With the printer on USB, the app sends each stack in Brother's own raster format
 | Brother raster, Wi-Fi port 9100 | 12.9–14.3 s, uneven: the printer takes the data in batches |
 | **Brother raster, USB** | **5.8–6.1 s**, steady (about 0.5 s per pair of labels) |
 
-**Set up once** (printer on USB, Editor Lite off): `bash scripts/setup-raw-label-queue.sh` on the Mac. It adds `Brother_QL_810W_Raw`, a raw queue on the printer's `usb://` address. Staff never see it; the Print panel still shows `Brother_QL_810W`.
+**Set up once** (printer on USB, Editor Lite off): `bash scripts/setup-raw-label-queue.sh` on the Mac. It adds `Brother_QL_810W_Raw` on the printer's plain `usb://` address. macOS 27 refuses "raw" queues, so the script gives the queue a minimal PPD instead; the app submits with `lp -o raw`, which skips every filter, so Brother's bytes reach the printer untouched (lpadmin warns that printer drivers are deprecated; it still works). Staff never see this queue; the Print panel still shows `Brother_QL_810W`.
+
+From the app on the lab Neo (v2026.12.01-1): a 12-piece stack was checked and submitted in 0.42 s and had left the Mac for the printer 4.64 s after Print was pressed.
 
 **Which path a print takes:**
 - USB printer connected and `Brother_QL_810W_Raw` present → Brother raster to the raw queue.

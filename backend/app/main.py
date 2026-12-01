@@ -13,9 +13,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 from pydantic import ValidationError
 from sqlalchemy import or_, select, text
-from starlette.middleware.sessions import SessionMiddleware
 
-from .auth import current_user, valid_credentials
 from .corrections import edit_transaction, process_correction, record_missed_movement, undo_transaction
 from .db import SessionLocal, get_db, engine
 from .backups import TrafficGate, daily_scheduler, router as backups_router
@@ -30,7 +28,7 @@ from .host_control import OutsideGate, router as host_control_router
 from . import printer_network, version as app_version
 from .models import AuditEvent, Material, MovementRequest, PrepDraft, Project, Room, Specimen, Stack, Station, Treatment, utcnow
 from .movements import process_movement
-from .schemas import (REQUEST_ID, CorrectionBody, LoginBody, LookupBody, MissedMovementBody, MovementBody, PrepBody, PrepCommitBody,
+from .schemas import (REQUEST_ID, CorrectionBody, LookupBody, MissedMovementBody, MovementBody, PrepBody, PrepCommitBody,
                       RequestIdsBody, TransactionEditBody, TransactionUndoBody, split_request_id)
 from .services import (TARGET_EVENT, commit_draft, draft_dict, event_dict, iso, query_stacks, reserve_request_numbers, resolve_code,
                        seed_config, specimen_time_log, stack_detail)
@@ -58,10 +56,6 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Fabric Conditioning Tracker", version="3.0.0", lifespan=lifespan)
-app.add_middleware(SessionMiddleware,
-                   secret_key=os.getenv("SESSION_SECRET", "classroom-demo-change-this-session-secret"),
-                   same_site="strict", https_only=os.getenv("COOKIE_SECURE", "false").lower() == "true",
-                   max_age=8 * 60 * 60)
 app.include_router(exports_router)
 app.include_router(workbooks_router)
 app.include_router(printing_router)
@@ -284,27 +278,6 @@ def movement_status(request_id: Annotated[str, PathParam(pattern=REQUEST_ID)], d
     if not request:
         raise HTTPException(404, "Request not recorded. Retry with the same request ID.")
     return request.result
-
-
-@app.get("/api/auth/me")
-def auth_me(request: Request):
-    username = current_user(request)
-    return {"authenticated": bool(username), "username": username}
-
-
-@app.post("/api/auth/login")
-def login(body: LoginBody, request: Request):
-    if not valid_credentials(body.username, body.password):
-        raise HTTPException(401, "Incorrect supervisor username or password.")
-    request.session.clear()
-    request.session["username"] = body.username
-    return {"authenticated": True, "username": body.username}
-
-
-@app.post("/api/auth/logout")
-def logout(request: Request):
-    request.session.clear()
-    return {"authenticated": False, "username": None}
 
 
 @app.get("/api/transactions")

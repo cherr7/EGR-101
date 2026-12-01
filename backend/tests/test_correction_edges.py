@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from helpers import prep_sheet, request_id
 
 
-def test_even_small_future_claim_is_rejected(client, stack_factory, supervisor):
+def test_even_small_future_claim_is_rejected(client, stack_factory):
     stack = stack_factory(count=1)
     response = client.post("/api/corrections", json={
         "kind": "missed_session", "reason": "Accidental future time",
@@ -16,7 +16,7 @@ def test_even_small_future_claim_is_rejected(client, stack_factory, supervisor):
     assert client.get(f'/api/stacks/{stack["id"]}').json()["specimens"][0]["sessions"] == []
 
 
-def test_session_undone_after_loading_cannot_be_corrected(client, db, stack_factory, supervisor):
+def test_session_undone_after_loading_cannot_be_corrected(client, db, stack_factory):
     from app.corrections import process_correction
     from app.models import ConditioningSession
     from app.schemas import CorrectionBody

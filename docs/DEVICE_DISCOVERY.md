@@ -121,8 +121,6 @@ Bonjour also stops at the subnet edge and is often filtered on guest Wi-Fi.
 3. In Cloudflare Zero Trust → Access → Applications, add a self-hosted app for
    `tracker.example-lab.org`. Use the policy "Allow: emails in <staff list>" with one-time PIN login,
    or the team's identity provider. Nobody reaches the app without passing Access.
-4. Set `COOKIE_SECURE=true` for the API: the tunnel serves HTTPS, so the session cookie should be
-   HTTPS-only.
 
 The tunnel only makes outbound connections from the Mac to Cloudflare, on port 7844. Nothing on
 the UL network is opened inbound. The kiosks keep using Tailscale, not the public hostname, so a

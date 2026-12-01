@@ -112,11 +112,6 @@ class MovementBody(BaseModel):
     acknowledge_early: bool = False
 
 
-class LoginBody(BaseModel):
-    username: str
-    password: str
-
-
 class CorrectionBody(BaseModel):
     kind: Literal["edit_session", "missed_session", "undo"]
     reason: str = Field(default="", max_length=2000)

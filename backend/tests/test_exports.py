@@ -92,8 +92,6 @@ def test_export_escapes_untrusted_text(client):
 def test_undo_retains_observation_in_export(client):
     stack = register(client, count=1)
     observation = move(client, stack, "IN")
-    response = client.post("/api/auth/login", json={"username": "supervisor", "password": "classroom-demo"})
-    assert response.is_success
     correction = client.post("/api/corrections", json={"kind": "undo", "event_id": observation["event_id"], "reason": "Scanned the wrong stack"})
     assert correction.is_success, correction.text
     assert rows(client.get("/api/exports/sessions.csv")) == []

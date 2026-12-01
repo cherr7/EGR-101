@@ -132,7 +132,7 @@ def test_room_mismatch_and_unknown_labels_do_not_change_state(client, stack_fact
     assert client.post("/api/lookup", json={"code": label_code(10 ** 12)}).status_code == 404   # well-formed, unregistered
 
 
-def test_corrections_auth_history_and_undo_guard(client, stack_factory, supervisor):
+def test_corrections_auth_history_and_undo_guard(client, stack_factory):
     stack = stack_factory(count=2)
     entered, _ = move(client, stack)
     session_id = detail(client, stack)["specimens"][0]["sessions"][0]["id"]
@@ -156,7 +156,7 @@ def test_corrections_auth_history_and_undo_guard(client, stack_factory, supervis
     assert client.post("/api/corrections", json={"kind": "undo", "event_id": out["event_id"]}).status_code == 409
 
 
-def test_missed_session_recorded_time_overlap_and_future_rejection(client, stack_factory, supervisor):
+def test_missed_session_recorded_time_overlap_and_future_rejection(client, stack_factory):
     stack = stack_factory(count=2)
     now = datetime.now(timezone.utc)
     claimed = now - timedelta(hours=30)
@@ -175,7 +175,7 @@ def test_missed_session_recorded_time_overlap_and_future_rejection(client, stack
     assert detail(client, stack)["specimens"][1]["sessions"] == []
 
 
-def test_undo_in_preserves_original_observation_and_no_open_session(client, stack_factory, supervisor):
+def test_undo_in_preserves_original_observation_and_no_open_session(client, stack_factory):
     stack = stack_factory(count=1)
     entered, _ = move(client, stack)
     undone = client.post("/api/corrections", json={"kind": "undo", "event_id": entered["event_id"], "reason": "Wrong label"})
@@ -187,7 +187,7 @@ def test_undo_in_preserves_original_observation_and_no_open_session(client, stac
     assert move(client, stack)[0]["status"] == "committed"
 
 
-def test_completed_continuous_session_exits_without_early_ack(client, stack_factory, supervisor):
+def test_completed_continuous_session_exits_without_early_ack(client, stack_factory):
     stack = stack_factory(count=1)
     move(client, stack)
     session_id = detail(client, stack)["specimens"][0]["sessions"][0]["id"]
@@ -257,7 +257,7 @@ def test_undoing_a_later_scan_reopens_undo_on_the_earlier_scan(client, stack_fac
     assert all(s["state"] == "OUT" and not [p for p in s["sessions"] if not p.get("voided")] for s in detail(client, stack)["specimens"])
 
 
-def test_correction_after_an_undone_scan_still_blocks_undo(client, stack_factory, supervisor):
+def test_correction_after_an_undone_scan_still_blocks_undo(client, stack_factory):
     stack = stack_factory(count=1)
     entered, _ = move(client, stack)
     left, _ = move(client, stack, "OUT", acknowledge_early=True, expected_version=entered["version"])

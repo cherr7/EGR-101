@@ -60,14 +60,6 @@ def stack_factory(client):
     return make_stack
 
 
-@pytest.fixture
-def supervisor(client):
-    response = client.post("/api/auth/login", json={"username": os.getenv("SUPERVISOR_USERNAME", "supervisor"),
-                                                    "password": os.getenv("SUPERVISOR_PASSWORD", "classroom-demo")})
-    assert response.status_code == 200
-    return client
-
-
 @pytest.fixture(autouse=True)
 def isolated_backup_folder(monkeypatch):
     """Tests must never write into the host's real ~/Fabric Conditioning Backups."""

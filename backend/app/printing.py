@@ -17,11 +17,13 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+import zxingcpp
 
-from . import printer_network
+from . import brother_raster, printer_network
+from .barcodes import label_code
 from .db import get_db
 from .paths import read_json, run_quiet, state_dir, write_json
-from .exports import label_height_mm, labels_pdf, labels_png
+from .exports import LABEL_WIDTH_MM, label_height_mm, labels_pdf, labels_png, labels_raster
 from .models import AuditEvent, PrintJob, Stack, utcnow
 from .schemas import split_request_id
 from .services import check_request_number, stack_detail
@@ -143,7 +145,8 @@ def printer_inventory() -> dict:
     names = []
     for line in (queues.stdout or "").splitlines():
         parts = line.split(None, 1)
-        if parts and QUEUE_PATTERN.fullmatch(parts[0]) and " not accepting " not in line:
+        if (parts and QUEUE_PATTERN.fullmatch(parts[0]) and " not accepting " not in line
+                and not parts[0].endswith(printer_network.RAW_SUFFIX)):   # app-only raw queue: never picked
             names.append(parts[0])
     result["printers"] = [{"name": name, "is_default": name == default_name,
                            "label_printer": is_label_queue(name), **queue_health(lpstat, name)}
@@ -235,19 +238,66 @@ class PrintAmbiguous(PrintRejected):
     pass
 
 
-def _submit_label(lp: str, body: PrintBody, request_id: str, label: dict, queue: str | None = None) -> str:
-    """Send one label as its own CUPS job on the fixed die-cut size; return the CUPS job ID."""
+def route(queue: str, width_mm: float, uris: dict[str, str] | None = None) -> tuple[str, str]:
+    """Where a stack goes and in what form: (queue, 'brother') sends the QL's own raster commands to the
+    printer's raw USB queue; (queue, 'airprint') sends a PDF the Mac converts. Brother's raster is used
+    only on that raw USB queue, the path tested end to end; Wi-Fi and other printers use AirPrint.
+    printer.json "label_format": "airprint" turns the raster path off."""
+    if (printer_network.preferences().get("label_format") == "airprint"
+            or width_mm != LABEL_WIDTH_MM or not is_label_queue(queue)):
+        return queue, "airprint"
+    raw = printer_network.raw_queue(queue, printer_network.devices() if uris is None else uris)
+    lpstat = shutil.which("lpstat")
+    if not raw or not lpstat or queue_health(lpstat, raw)["state"] == "stopped":   # a stopped raw queue
+        return queue, "airprint"                                                     # would hold jobs forever
+    return raw, "brother"
+
+
+def verify_stack_job(job: bytes, labels: list, codes: list[str]) -> None:
+    """Refuse to send a job unless it is exactly what we mean to print: it follows the raster reference
+    byte for byte, the labels it decodes to are pixel-identical to the ones rendered, and each label's
+    Data Matrix reads back as that piece's code, in piece order."""
+    try:
+        printed = brother_raster.validate(job)
+    except brother_raster.RasterError as error:
+        raise PrintRejected(f"Label data failed its check and was not sent: {error}") from error
+    if len(printed) != len(labels) or len(labels) != len(codes):
+        raise PrintRejected(f"Label data failed its check and was not sent: {len(printed)} labels encoded, "
+                            f"{len(codes)} pieces selected.")
+    for number, (page, label, code) in enumerate(zip(printed, labels, codes), start=1):
+        if page.tobytes() != label.convert("L").tobytes():
+            raise PrintRejected(f"Label data failed its check and was not sent: label {number} changed when encoded.")
+        found = zxingcpp.read_barcodes(page, formats=zxingcpp.BarcodeFormat.DataMatrix)
+        if [item.text for item in found] != [code]:
+            raise PrintRejected(f"Label data failed its check and was not sent: label {number} should scan as "
+                                f"{code}, reads as {[item.text for item in found] or 'nothing'}.")
+
+
+def _stack_document(stack: dict, label_format: str, width_mm: float) -> tuple[bytes, list[str]]:
+    """The file and lp options for one stack: its labels on one strip, cut once after the last one."""
+    if label_format == "brother":
+        labels = labels_raster(stack)
+        job = brother_raster.stack_job(labels)          # uncompressed: the QL prints while it receives
+        verify_stack_job(job, labels, [label_code(item["id"]) for item in stack["specimens"]])
+        return job, ["-o", "raw"]
+    return labels_pdf([stack], width_mm), [
+        "-o", f"media=Custom.{width_mm:g}x{label_height_mm():g}mm",
+        "-o", "print-scaling=none", "-o", "fit-to-page=false",
+        "-o", "CutMedia=EndOfJob"]                    # one cut at the end of the stack's strip
+
+
+def _submit_stack(lp: str, request_id: str, queue: str, document: bytes, options: list[str]) -> str:
+    """Send one stack's labels as one CUPS job; return the CUPS job ID.
+
+    The stack comes out as one strip of die-cut labels on its backing, cut once at the end."""
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(prefix="conditioning-label-", suffix=".pdf", delete=False) as output:
-            output.write(labels_pdf([label], body.width_mm))
+        with tempfile.NamedTemporaryFile(prefix="conditioning-labels-", delete=False) as output:
+            output.write(document)
             temporary = FilePath(output.name)
-        completed = subprocess.run([
-            lp, "-d", queue or body.printer_queue, "-t", "Fabric Labels " + request_id,
-            "-o", f"media=Custom.{body.width_mm:g}x{label_height_mm():g}mm",
-            "-o", "print-scaling=none", "-o", "fit-to-page=false",
-            "-o", "CutMedia=EndOfPage", str(temporary),   # cut after every label
-        ], capture_output=True, text=True, timeout=20, check=False, env={**os.environ, "LC_ALL": "C"})
+        completed = subprocess.run([lp, "-d", queue, "-t", "Fabric Labels " + request_id, *options, str(temporary)],
+                                   capture_output=True, text=True, timeout=20, check=False,
+                                   env={**os.environ, "LC_ALL": "C"})
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -287,11 +337,13 @@ def submit_print_job(db: Session, body: PrintBody) -> dict:
         # USB printer unplugged and the same printer answers on Wi-Fi: print there for this job only.
         queue, note = (body.printer_queue, None) if inventory["configured_queue"] else \
             printer_network.choose_queue(body.printer_queue, inventory["printers"])
+        queue, label_format = route(queue, body.width_mm)
         job = PrintJob(number=number, fingerprint=fingerprint, status="submitting",
                        printer_queue=queue, stack_ids=stack_ids,
                        options={**({"fallback_from": body.printer_queue, "fallback_note": note} if note else {}),
                                 "copies": body.copies, "width_mm": body.width_mm,
                                 "height_mm": height_mm, "barcode_format": "DataMatrix",
+                                "label_format": label_format,
                                 "selected_specimen_ids": [specimen["id"] for detail in details for specimen in detail["specimens"]],
                                 "label_count": sum(len(item["specimens"]) for item in details) * body.copies})
         db.add(job)
@@ -302,17 +354,20 @@ def submit_print_job(db: Session, body: PrintBody) -> dict:
                                        "printer_queue": queue, "copies": body.copies,
                                        "physical_print_confirmed": False}))
         db.flush()
-    # One CUPS job per label: within a multi-page job the QL feeds extra blank tape before every label
-    # after the first, so only a job's first label comes out with even margins.
-    labels = [{**detail, "specimens": [specimen]} for detail in details for specimen in detail["specimens"]]
+    # One CUPS job per stack, so each stack is one strip with one cut. Each job costs the Mac's
+    # queue several seconds of setup and wait on top of printing, so per-label jobs were far slower.
+    # (Extra blank feed between labels in one job was seen on the continuous DK-2251, not DK-1209.)
     status, error, cups_ids = "unknown", None, []
     try:
         lp = shutil.which("lp")
         if not lp:
             raise OSError("CUPS submission command is unavailable.")
-        for label in labels:
+        # Build and check every stack before sending any, so a label that fails its check never
+        # leaves half a print request on the printer.
+        documents = [_stack_document(detail, label_format, body.width_mm) for detail in details]
+        for document, options in documents:
             for _ in range(body.copies):
-                cups_ids.append(_submit_label(lp, body, request_id, label, queue))
+                cups_ids.append(_submit_stack(lp, request_id, queue, document, options))
         status = "submitted"
     except subprocess.TimeoutExpired:
         error = "Print submission timed out. Check the queue before creating another print job."

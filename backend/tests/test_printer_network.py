@@ -66,3 +66,15 @@ def test_moved_printer_is_found_by_uuid_and_the_queue_updated(monkeypatch, tmp_p
     assert result["result"] == "moved" and result["ip"] == "192.0.2.99"
     assert calls[0][-3:] == ["Brother_QL_810W_WiFi", "-v", "ipp://192.0.2.99/ipp/print"]
     assert net.last_status()["ip"] == "192.0.2.99"
+
+
+def test_raw_queue_is_the_usb_twin_for_the_same_model():
+    from app.printer_network import raw_queue
+    uris = {"Brother_QL_810W": "ippusb://Brother%20QL-810W._ipp._tcp.local./",
+            "Brother_QL_810W_WiFi": "ipp://10.194.82.4/ipp/print",
+            "Brother_QL_810W_Raw": "usb://Brother/QL-810W?serial=000F6G306655",
+            "Other_Raw": "usb://Brother/QL-700?serial=1"}
+    assert raw_queue("Brother_QL_810W", uris) == "Brother_QL_810W_Raw"
+    assert raw_queue("Brother_QL_810W_WiFi", uris) is None                 # Wi-Fi never gets raw raster
+    assert raw_queue("Brother_QL_810W", {**uris, "Brother_QL_810W_Raw": "ipp://x/ipp/print"}) is None
+    assert raw_queue("Brother_QL_810W", {k: v for k, v in uris.items() if k != "Brother_QL_810W_Raw"}) is None

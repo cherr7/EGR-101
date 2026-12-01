@@ -32,7 +32,7 @@ to do. Run it on the Mac the QL-810W is installed on:
 | 7 | **Wrong roll loaded** (e.g. DK-2205 continuous, or DK-1201 29 × 90 mm). | Nothing. | CUPS can't report which roll is loaded. The QL stops with an error light and the job sits in the queue; that now shows as "still waiting" (row 4) instead of "Sent". The dialog says which roll to load. **Still open:** a 62 mm roll of a different length prints the wrong size without error. Only the physical check catches that. |
 | 8 | **Label text goes stale after editing a stack.** Labels printed "Piece 3 / 10"; adding or removing specimens made that total wrong. | Count printed. | Labels print "Stack 12 · Piece 03" with no total. Editing a stack never changes a printed label. |
 | 9 | **Reprint prints different labels.** | Same IDs: reprints encode the specimen id. | Unchanged. Adding specimens opens the dialog with only the new labels selected. |
-| 10 | **Many labels in one job.** | One CUPS job per label, so the QL doesn't feed blank tape between labels. | Unchanged. `cups_job_id` is now `TEXT`, so a large job's comma-separated IDs can't overflow the old 200-character column. |
+| 10 | **Many labels in one job.** | One CUPS job per stack: the stack prints as one strip of die-cut labels with one cut at the end. (One job per label was dropped: each job adds several seconds of queue overhead, and the blank-feed problem was only seen on continuous DK-2251.) | Unchanged. `cups_job_id` is now `TEXT`, so a large job's comma-separated IDs can't overflow the old 200-character column. |
 
 ## Left as is
 

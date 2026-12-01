@@ -185,6 +185,42 @@ def labels_png(details: list[dict], width_mm: float = LABEL_WIDTH_MM, limit: int
     return out.getvalue(), len(rows)
 
 
+# The QL prints 696 x 271 dots (300 dpi) of the 62 x 29 mm label, centred: 1.5 mm in from each side and
+# about 3 mm in from each end. Label coordinates in mm map onto those dots.
+DOTS_PER_MM = 300 / 25.4
+PRINTABLE_DOTS = (696, 271)
+PRINTABLE_LEFT_MM = (LABEL_WIDTH_MM - PRINTABLE_DOTS[0] / DOTS_PER_MM) / 2
+PRINTABLE_TOP_MM = (LABEL_HEIGHT_MM - PRINTABLE_DOTS[1] / DOTS_PER_MM) / 2
+MODULE_DOTS = 13   # 18 modules (16 + quiet zone) x 13 dots = 19.8 mm: every module edge on a whole dot
+
+
+def labels_raster(detail: dict | list[dict]) -> list:
+    """One 1-bit 696 x 271 image per label, drawn straight onto the QL's 300 dpi dot grid with the
+    same layout as labels_pdf, for the Brother raster path (no PDF, no rescaling)."""
+    from PIL import Image, ImageDraw, ImageFont
+    details = detail if isinstance(detail, list) else [detail]
+    font, path = _font(), next((p for p in FONT_PATHS if Path(p).exists()), None)
+    dots = DOTS_PER_MM / MM                                    # PDF points -> printer dots
+    text_x = round((SIDE / MM - PRINTABLE_LEFT_MM) * DOTS_PER_MM + (CODE + GAP) * dots)
+    images = []
+    for row in (row for item in details for row in _label_rows(item)):
+        label = Image.new("1", PRINTABLE_DOTS, 1)
+        code = datamatrix_image(row["barcode_payload"], module_pixels=MODULE_DOTS).convert("1")
+        label.paste(code, (round((SIDE / MM - PRINTABLE_LEFT_MM) * DOTS_PER_MM),
+                           (PRINTABLE_DOTS[1] - code.height) // 2))
+        draw = ImageDraw.Draw(label)
+        draw.fontmode = "1"                                    # no grey edges to threshold away
+        lines, size = _fitted_text(row, font, LABEL_WIDTH_MM)
+        face = ImageFont.truetype(path, round(size * dots)) if path else ImageFont.load_default()
+        baseline = (LABEL_HEIGHT_MM * MM + _text_height(lines, size)) / 2 - .85 * size   # same maths as the PDF
+        for line in lines:
+            y = (LABEL_HEIGHT_MM - PRINTABLE_TOP_MM) * DOTS_PER_MM - baseline * dots
+            draw.text((text_x, y), line, font=face, fill=0, anchor="ls")
+            baseline -= size * LEADING_RATIO
+        images.append(label)
+    return images
+
+
 @router.get("/stacks/{stack_id}/labels.pdf")
 def label_pdf(stack_id: int, width_mm: float = Query(62, ge=40, le=150), db: Session = Depends(get_db)):
     detail = stack_detail(db, _stack(db, stack_id))

@@ -18,6 +18,14 @@ from test_tracker import detail, move
 from helpers import prep_sheet, request_id
 
 
+def decode_job(content):
+    """Specimen IDs a printed document carries: a PDF, or the QL's own raster commands."""
+    if content[:4] == b"%PDF":
+        return decode_pdf(content)[1]
+    from app import brother_raster
+    return [code_id(zxingcpp.read_barcode(page).text) for page in brother_raster.pages(content)]
+
+
 def decode_pdf(content):
     document = PdfReader(io.BytesIO(content))
     return document, [code_id(zxingcpp.read_barcode(Image.open(io.BytesIO(list(page.images)[0].data))).text)
@@ -54,7 +62,7 @@ def test_selective_preview_print_and_audit_use_identical_registered_ids(client, 
     def check_job(argv, **kwargs):
         if argv[0].endswith("/lp"):
             with open(argv[-1], "rb") as stream:
-                sent.extend(decode_pdf(stream.read())[1])
+                sent.extend(decode_job(stream.read()))
         return original_run(argv, **kwargs)
     monkeypatch.setattr(printing.subprocess, "run", check_job)
     request = {**body, "request_id": request_id(client, "print"), "printer_queue": "Brother_QL", "copies": 2}
@@ -64,7 +72,7 @@ def test_selective_preview_print_and_audit_use_identical_registered_ids(client, 
     assert printed.json()["options"]["selected_specimen_ids"] == ids
     assert client.post("/api/print-jobs", json=request).json()["status"] == "submitted"
     assert client.post("/api/print-jobs", json={**request, "selected_specimen_ids": ids[:1]}).status_code == 409
-    assert sum(call[0].endswith("/lp") for call in calls) == 4 and sent == [ids[0], ids[0], ids[1], ids[1]]
+    assert sum(call[0].endswith("/lp") for call in calls) == 2 and sent == [ids[0], ids[1], ids[0], ids[1]]   # one strip per copy
     logs = client.get(f'/api/transactions?stack_id={stack["id"]}').json()["items"]
     printed_events = [row for row in logs if row["kind"] in {"label_print_requested", "label_print"}]
     assert len(printed_events) == 2

@@ -28,7 +28,28 @@ So the only requirement is: **the Mac must be able to reach the printer**, eithe
 4. Select **Brother QL-810W** (Kind: USB). Under **Use**, AirPrint is fine to start (see "AirPrint or Brother driver" below). Click Add.
 5. Check it worked; see "Check the Mac can print" below.
 
+## Fast printing over USB (Brother's own format)
+
+With the printer on USB, the app sends each stack in Brother's own raster format instead of AirPrint: one job per stack, every piece's label on one strip, **one cut after the stack's last label**. Over USB the QL prints while the data is still arriving ([raster reference](https://download.brother.com/welcome/docp100278/cv_ql800_eng_raster_101.pdf) p.4), so a 12-piece stack takes about 6 s instead of about 28 s by AirPrint.
+
+| Same 12-piece stack, one cut (Dec 1, 2026) | Time |
+| --- | --- |
+| AirPrint (PDF, Wi-Fi) | 27.4 s |
+| Brother raster, Wi-Fi port 9100 | 12.9–14.3 s, uneven: the printer takes the data in batches |
+| **Brother raster, USB** | **5.8–6.1 s**, steady (about 0.5 s per pair of labels) |
+
+**Set up once** (printer on USB, Editor Lite off): `bash scripts/setup-raw-label-queue.sh` on the Mac. It adds `Brother_QL_810W_Raw`, a raw queue on the printer's `usb://` address. Staff never see it; the Print panel still shows `Brother_QL_810W`.
+
+**Which path a print takes:**
+- USB printer connected and `Brother_QL_810W_Raw` present → Brother raster to the raw queue.
+- USB unplugged → the Wi-Fi queue, by AirPrint (PDF), exactly as before.
+- No raw queue, the raw queue stopped, or `"label_format": "airprint"` in `printer.json` → AirPrint.
+
+**Checked before anything is sent.** The app renders the labels straight onto the printer's 300 dpi dots (Data Matrix modules exactly 13 dots), builds the job, then checks the bytes it is about to send against the raster reference: one invalidate and initialize, Brother's command order on every page, 62 × 29 mm die-cut media for the printer to check against the loaded roll, auto cut off and cut at end on, exactly 271 rows of 90 bytes, `0Ch` between pages and `1Ah` only after the last. It decodes the job back into labels, requires them to be pixel-identical to what it rendered, and reads every label's Data Matrix back as that piece's code, in piece order. If any stack fails, nothing in the request is sent and the print is recorded as failed with the reason.
+
 ## Option B: Wi-Fi
+
+**The app needs Local Network access** on macOS to reach a Wi-Fi printer itself (System health, and finding the printer when its address changes). Without it, System health shows the label printer as not connected even when it prints. Allow it in **System Settings → Privacy & Security → Local Network** (Python). CUPS printing itself doesn't need this.
 
 Wi-Fi only helps if the printer needs to sit away from the Mac. The printer and Mac must be on the **same network** (same Wi-Fi/subnet) for the Mac to find it automatically. Staff computers and Pis don't need to reach it.
 
@@ -61,7 +82,7 @@ Keep both queues. **If the USB printer isn't plugged in and the Wi-Fi queue answ
 Yes, to get started. Brother lists the QL-810W as AirPrint-capable, so macOS can add it without installing anything, by USB or Wi-Fi. The app prints by sending each label to the Mac queue with these options:
 
 ```
-lp -d <queue> -o media=Custom.62x29mm -o CutMedia=EndOfPage …
+lp -d <queue> -o media=Custom.62x29mm -o CutMedia=EndOfJob …   # one job per stack: one strip, one cut
 ```
 
 On the host MacBook Neo (macOS 27.2), plugging the printer in by USB created the queue `Brother_QL_810W` automatically. It is an AirPrint queue over USB (`ippusb://…`, driver "Brother QL-810W-AirPrint"), and it was set as the default printer. That queue offers `CutMedia` = None / **EndOfPage** (default) / EndOfJob, and accepts `Custom.WIDTHxHEIGHT` page sizes, so the app's options are recognised. No Brother software is installed. Whether the printer actually cuts and sizes 62 × 29 mm correctly is confirmed only by the first physical print. If labels come out the wrong size, scaled, or uncut, install Brother's **CUPS driver** for the QL-810W from Brother's download page, remove the queue, add the printer again, and under **Use** pick the Brother QL-810W driver instead of AirPrint.

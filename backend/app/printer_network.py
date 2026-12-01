@@ -81,6 +81,22 @@ def reachable(uri: str, timeout=2.0) -> bool:
         return False
 
 
+RAW_SUFFIX = "_Raw"
+
+
+def raw_queue(queue: str, uris: dict[str, str]) -> str | None:
+    """The app-only raw queue for a USB label printer: named <queue>_Raw (any '_Raw' queue works),
+    a plain usb:// device for the same model, created by scripts/setup-raw-label-queue.sh. Brother's
+    raster goes there untouched; the QL prints it as it arrives (raster reference p.4)."""
+    uri = uris.get(queue)
+    if kind(uri) != "usb" or not model(uri or ""):
+        return None
+    candidates = [name for name, other in uris.items()
+                  if name.endswith(RAW_SUFFIX) and urlsplit(other).scheme == "usb" and model(other) == model(uri)]
+    preferred = queue if queue.endswith(RAW_SUFFIX) else queue + RAW_SUFFIX
+    return preferred if preferred in candidates else (candidates[0] if len(candidates) == 1 else None)
+
+
 def preferences() -> dict:
     return read_json(state_dir() / "printer.json") or {}
 

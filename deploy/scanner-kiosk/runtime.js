@@ -9,6 +9,20 @@
   let lastFrame = performance.now();
   const frame = () => { lastFrame = performance.now(); requestAnimationFrame(frame); };
   requestAnimationFrame(frame);
+  // The room picked on this screen is also saved on the Pi's disk by the watchdog, because a reboot or power
+  // cut can lose the browser's storage. The first answer restores it; only then does the page report its room.
+  const ROOMS = ['ppe-door', 'shared-door', 'footwear-door'];
+  const STATION_KEY = 'fabric-tracker.station';
+  let restored = false;
+  function current() { try { const value = localStorage.getItem(STATION_KEY); return ROOMS.includes(value) ? value : null; } catch { return null; } }
+  function restore(saved) {
+    restored = true;
+    if (!ROOMS.includes(saved) || saved === current()) return;
+    try { localStorage.setItem(STATION_KEY, saved); } catch { return; }
+    const url = new URL(window.location.href);
+    url.searchParams.set('station', saved);
+    window.location.replace(url.toString());   // reopen in the saved room
+  }
   function send() {
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),1500);
     fetch('/station/heartbeat',{
@@ -20,9 +34,12 @@
         // A live socket alone does not prove that this page owns a usable reader.
         input_bridge:window.fabricInputBridgeReady===true,
         painting:performance.now()-lastFrame<5000,
-        idle_seconds:Math.max(0,Math.floor((Date.now()-(window.fabricLastActivity||0))/1000))
+        idle_seconds:Math.max(0,Math.floor((Date.now()-(window.fabricLastActivity||0))/1000)),
+        station:restored?current():null
       }),signal:controller.signal
-    }).catch(()=>{}).finally(()=>clearTimeout(timer));
+    }).then(response=>response.status===200?response.json():null)
+      .then(value=>{ if(value&&!restored) restore(value.station); })
+      .catch(()=>{}).finally(()=>clearTimeout(timer));
   }
   setInterval(send,2000);
   window.addEventListener('focus',send);

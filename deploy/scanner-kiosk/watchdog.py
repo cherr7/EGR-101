@@ -2,10 +2,50 @@
 """Restart a dedicated kiosk browser when its page stops reporting healthy focus."""
 import json
 import logging
+import os
 import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOMS = ("ppe-door", "shared-door", "footwear-door")
+
+
+class RoomMemory:
+    """The room staff picked on this Pi's screen, kept on disk. The browser's own storage can lose it in a
+    reboot or power cut; the page asks for this copy when it starts and restores it."""
+
+    def __init__(self, path=None):
+        state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+        self.path = Path(path) if path else state / "fabric-scanner-room.json"
+        self.lock = threading.Lock()
+
+    def load(self):
+        try:
+            value = json.loads(self.path.read_text()).get("station")
+        except (OSError, ValueError, AttributeError):
+            return None
+        return value if value in ROOMS else None
+
+    def save(self, station):
+        if station not in ROOMS:
+            raise ValueError("Unknown room.")
+        with self.lock:
+            if self.load() == station:
+                return
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_suffix(".tmp")
+            with open(temporary, "w") as stream:
+                json.dump({"station": station}, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self.path)
+            folder = os.open(self.path.parent, os.O_RDONLY)
+            try:
+                os.fsync(folder)
+            finally:
+                os.close(folder)
 
 
 class Health:
@@ -80,7 +120,9 @@ def exit_kiosk():
         logging.error("Exit kiosk mode failed: %s", error)
 
 
-def handler_for(health, clock=time.monotonic, on_exit=exit_kiosk):
+def handler_for(health, clock=time.monotonic, on_exit=exit_kiosk, room=None):
+    room = room or RoomMemory()
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path != "/status":
@@ -108,13 +150,22 @@ def handler_for(health, clock=time.monotonic, on_exit=exit_kiosk):
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 1024:
                     raise ValueError("Invalid heartbeat length.")
-                health.observe(json.loads(self.rfile.read(length)), clock())
+                payload = json.loads(self.rfile.read(length))
+                health.observe(payload, clock())
+                if payload.get("station") is not None:   # sent only after the page restored the saved room
+                    room.save(payload["station"])
             except (ValueError, json.JSONDecodeError):
                 self.send_error(400)
                 return
-            self.send_response(204)
+            except OSError:
+                logging.exception("Could not save the selected room.")
+            body = json.dumps({"station": room.load()}).encode()
+            self.send_response(200)
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
+            self.wfile.write(body)
 
         def log_message(self, *_args):
             pass

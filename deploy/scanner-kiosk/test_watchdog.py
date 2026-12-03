@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import tempfile
 from pathlib import Path
 import threading
 import unittest
@@ -82,14 +83,25 @@ class WatchdogTests(unittest.TestCase):
 
     def test_loopback_http_receiver(self):
         health = module.Health(0)
-        server = ThreadingHTTPServer(("127.0.0.1", 0), module.handler_for(health, clock=lambda: 60))
+        folder = tempfile.mkdtemp()
+        room = module.RoomMemory(Path(folder) / "room.json")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), module.handler_for(health, clock=lambda: 60, room=room))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             endpoint = "http://127.0.0.1:" + str(server.server_port) + "/heartbeat"
             request = urllib.request.Request(endpoint, data=json.dumps(dict(focused=True, visible=True, capture_ready=True)).encode(), headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(request) as response:
-                self.assertEqual(response.status, 204)
+                self.assertEqual((response.status, json.load(response)), (200, {"station": None}))
+            # A room picked on the screen is saved to disk and survives a new watchdog (a reboot).
+            chosen = dict(focused=True, visible=True, capture_ready=True, station="ppe-door")
+            with urllib.request.urlopen(urllib.request.Request(endpoint, data=json.dumps(chosen).encode())) as response:
+                self.assertEqual(json.load(response), {"station": "ppe-door"})
+            self.assertEqual(module.RoomMemory(Path(folder) / "room.json").load(), "ppe-door")
+            with self.assertRaises(urllib.error.HTTPError) as bad:
+                urllib.request.urlopen(urllib.request.Request(endpoint, data=json.dumps({**chosen, "station": "lobby"}).encode()))
+            self.assertEqual(bad.exception.code, 400)
+            bad.exception.close()
             self.assertIsNone(health.restart_reason(70))
             with self.assertRaises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(urllib.request.Request(endpoint, data=b"{}"))

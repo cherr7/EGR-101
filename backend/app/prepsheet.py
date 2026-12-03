@@ -44,16 +44,21 @@ def conditioning_count(value) -> tuple[int | None, list[dict]]:
 
 
 NUMBER_RANGE = re.compile(r"^(\d+)\s*[-–]\s*(\d+)$")
+LETTER_RANGE = re.compile(r"^([A-Za-z])\s*[-–]\s*([A-Za-z])$")
 
 
 def split_samples(value: str, sheet_count=None) -> list[str]:
-    """Sample numbers in a cell. "1-24" means 1, 2, … 24. A bare number equal to the sheet's
-    "# of samples" (e.g. 24 on a 24-sample row) is that many samples, numbered 1 to 24."""
+    """Sample numbers in a cell. "1-24" means 1, 2, … 24 and "A-X" means A, B, … X. A bare number equal to
+    the sheet's "# of samples" (e.g. 24 on a 24-sample row) is that many samples, lettered A to X."""
     items = [item.strip() for item in re.split(r"[,;\n]", value or "") if item.strip()]
     if isinstance(sheet_count, int) and sheet_count > 1 and items == [str(sheet_count)]:
-        return [str(n) for n in range(1, sheet_count + 1)]
+        return lettered(sheet_count)
     samples = []
     for item in items:
+        letters = LETTER_RANGE.match(item)
+        if letters and letters[1].upper() <= letters[2].upper():
+            samples.extend(chr(c) for c in range(ord(letters[1].upper()), ord(letters[2].upper()) + 1))
+            continue
         match = NUMBER_RANGE.match(item)
         first, last = (int(match[1]), int(match[2])) if match else (0, -1)
         if match and first <= last and last - first < 500:
@@ -63,8 +68,22 @@ def split_samples(value: str, sheet_count=None) -> list[str]:
     return samples
 
 
+def sample_letter(n: int) -> str:
+    """1 → A, 26 → Z, 27 → AA, like spreadsheet columns."""
+    letters = ""
+    while n:
+        n, rest = divmod(n - 1, 26)
+        letters = chr(65 + rest) + letters
+    return letters
+
+
+def lettered(count: int) -> list[str]:
+    return [sample_letter(n) for n in range(1, count + 1)]
+
+
 def numbered_samples(count: int) -> str:
-    return ", ".join(str(n) for n in range(1, count + 1))
+    """Samples the sheet only counts are lettered A, B, C … so they never read like specimen numbers."""
+    return ", ".join(lettered(count))
 
 
 def header_project(header: dict) -> str:

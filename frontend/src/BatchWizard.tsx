@@ -70,13 +70,20 @@ export function piecesPerSample(value: string): number | null {
   const groups = pieceGroups(value)
   return groups ? groups.reduce((a, b) => a + b, 0) : null
 }
-/** Mirror of backend prepsheet.split_samples: "1-24" is 1 … 24, and a bare number equal to the
- *  sheet's "# of samples" is that many samples numbered from 1. */
+/** Mirror of backend prepsheet.split_samples: "1-24" is 1 … 24, "A-X" is A … X, and a bare number
+ *  equal to the sheet's "# of samples" is that many samples lettered from A. */
 function samplesOf(value: string, sheetCount?: unknown): string[] {
   const items = value.split(/[,;\n]/).map(item => item.trim()).filter(Boolean)
   const numbered = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, i) => String(first + i))
-  if (typeof sheetCount === 'number' && sheetCount > 1 && items.length === 1 && items[0] === String(sheetCount)) return numbered(1, sheetCount)
+  const letter = (n: number): string => n ? letter(Math.floor((n - 1) / 26)) + String.fromCharCode(65 + (n - 1) % 26) : ''
+  if (typeof sheetCount === 'number' && sheetCount > 1 && items.length === 1 && items[0] === String(sheetCount))
+    return Array.from({ length: sheetCount }, (_, i) => letter(i + 1))
   return items.flatMap(item => {
+    const letters = /^([A-Za-z])\s*[-–]\s*([A-Za-z])$/.exec(item)
+    if (letters && letters[1].toUpperCase() <= letters[2].toUpperCase()) {
+      const a = letters[1].toUpperCase().charCodeAt(0), b = letters[2].toUpperCase().charCodeAt(0)
+      return Array.from({ length: b - a + 1 }, (_, i) => String.fromCharCode(a + i))
+    }
     const range = /^(\d+)\s*[-–]\s*(\d+)$/.exec(item)
     const first = range ? Number(range[1]) : 0, last = range ? Number(range[2]) : -1
     return range && first <= last && last - first < 500 ? numbered(first, last) : [item]

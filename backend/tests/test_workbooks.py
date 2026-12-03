@@ -112,8 +112,8 @@ def test_one_row_with_several_sample_numbers_makes_one_stack_each(client):
                      {"sheet": "P", "conditions": "5L", "conditioning": "2", "sample": "A-3",
                       "metadata": {"sample_count": 2}}]}
     draft = client.post("/api/prep-drafts", json=body).json()
-    assert draft["problems"] == [{"row": 1, "sheet": "P", "column": "sample",
-                                  "message": "The sheet lists 2 sample(s); enter 2 sample number(s)."}]
+    # The sheet's sample count is a hint: fewer sample numbers than it lists still register.
+    assert draft["problems"] == [] and draft["stack_count"] == 3
     body["rows"][1]["sample"] = "A-3; A-4"
     draft = client.put(f'/api/prep-drafts/{draft["id"]}', json=body).json()
     ids = client.post(f'/api/prep-drafts/{draft["id"]}/commit').json()["stack_ids"]

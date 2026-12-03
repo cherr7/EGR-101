@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db
 from .models import PrepDraft
-from .prepsheet import conditioning_count
+from .prepsheet import conditioning_count, numbered_samples
 from .services import draft_dict
 
 router = APIRouter(prefix="/api", tags=["Workbook intake"])
@@ -299,10 +299,9 @@ def _prep_rows(reader, filename, header):
             if sample_count and len(identifiers) == sample_count:
                 sample = ", ".join(identifiers)
             elif sample_count:
-                row_warnings.append(f"The sheet gives a count of {sample_count} sample(s), not their numbers. Enter the sample numbers."
-                                    + (f" The Comments cell says “{item['comment']}”, which does not name "
-                                       f"{sample_count} {'sample' if sample_count == 1 else 'samples'}."
-                                       if item["comment"] else ""))
+                sample = numbered_samples(sample_count)
+                row_warnings.append(f"The sheet gives a count of {sample_count} sample(s), not their numbers, so they are "
+                                    f"numbered 1 to {sample_count}. Change them if the samples have their own numbers.")
         if not active:
             row_warnings.append("Template row: delete it unless this test/treatment is needed.")
         if item["count"] is None:

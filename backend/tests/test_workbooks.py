@@ -85,7 +85,7 @@ def test_prep_rows_keep_the_sheet_layout_one_row_per_sheet_row():
         ("Flame", "10", "AR", "6 Warp, 6 Fill", "Outer shell")
     assert second["test"] == ""            # the lower half of the merged Test cell, as printed
     assert second["conditions"] == "5L->CH" and second["conditioning"] == "4 Contact, 4 Spaced"
-    assert first["sample"] == ""           # '# of samples' gives a count, never an invented sample number
+    assert first["sample"] == "1"          # '# of samples' gives a count, so the samples are numbered from 1
     assert first["metadata"]["sample_count"] == 1
     assert first["metadata"]["cells"]["conditioning"]["cell"] == "D5"
     assert result["source"]["macros_executed"] is False
@@ -174,11 +174,11 @@ def test_sample_types_under_one_test_share_conditions_and_split_the_names():
             for r in stacks(result)] == [("C1", "Coats", "AR", 1), ("C2", "Coats", "AR", 1), ("P1", "Pants", "AR", 1)]
 
 
-def test_unmatched_comment_leaves_material_for_review():
+def test_unmatched_comment_numbers_the_samples_from_one():
     cells = project_cells(A5="Heat", C5="AR", D5=(3, 0), E5=(2, 0), K5="Sample A")
     rows = stacks(inspect_workbook(workbook_bytes(cells), "mismatch.xlsm"))
-    assert [r["material_ref"] for r in rows] == [None, None]
-    assert "does not name 2 samples" in rows[0]["metadata"]["warnings"][0]
+    assert [r["material_ref"] for r in rows] == ["1", "2"]
+    assert "numbered 1 to 2" in rows[0]["metadata"]["warnings"][0]
 
 
 def test_instruction_row_is_reported_and_never_becomes_a_stack():
@@ -339,3 +339,11 @@ def test_ordered_sheet_is_selected_even_when_not_first_and_versioned_formula_map
     assert {sheet["name"]: sheet["kind"] for sheet in result["sheets"]}["Formula Map 2025"] == "reference"
     assert all(row["metadata"]["shares_samples"] for row in result["rows"])
     assert any("shares samples" in w for w in result["rows"][0]["metadata"]["warnings"])
+
+
+def test_sample_counts_and_ranges_number_the_samples():
+    from app.prepsheet import split_samples
+    assert split_samples("24", 24) == [str(n) for n in range(1, 25)]
+    assert split_samples("1-3, 7") == ["1", "2", "3", "7"]
+    assert split_samples("22") == ["22"] and split_samples("3", 24) == ["3"]
+    assert split_samples("A-1, 3-B, 2908324-1") == ["A-1", "3-B", "2908324-1"]

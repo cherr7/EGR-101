@@ -40,8 +40,28 @@ def conditioning_count(value) -> tuple[int | None, list[dict]]:
     return (total if 1 <= total <= 500 else None), groups
 
 
-def split_samples(value: str) -> list[str]:
-    return [item.strip() for item in re.split(r"[,;\n]", value or "") if item.strip()]
+NUMBER_RANGE = re.compile(r"^(\d+)\s*[-–]\s*(\d+)$")
+
+
+def split_samples(value: str, sheet_count=None) -> list[str]:
+    """Sample numbers in a cell. "1-24" means 1, 2, … 24. A bare number equal to the sheet's
+    "# of samples" (e.g. 24 on a 24-sample row) is that many samples, numbered 1 to 24."""
+    items = [item.strip() for item in re.split(r"[,;\n]", value or "") if item.strip()]
+    if isinstance(sheet_count, int) and sheet_count > 1 and items == [str(sheet_count)]:
+        return [str(n) for n in range(1, sheet_count + 1)]
+    samples = []
+    for item in items:
+        match = NUMBER_RANGE.match(item)
+        first, last = (int(match[1]), int(match[2])) if match else (0, -1)
+        if match and first <= last and last - first < 500:
+            samples.extend(str(n) for n in range(first, last + 1))
+        else:
+            samples.append(item)
+    return samples
+
+
+def numbered_samples(count: int) -> str:
+    return ", ".join(str(n) for n in range(1, count + 1))
 
 
 def header_project(header: dict) -> str:
@@ -61,7 +81,7 @@ def resolve(headers: dict, rows: list[dict]) -> tuple[list[dict], list[dict]]:
         project = header_project(header)
         treatment = (row.get("conditions") or "").strip()
         count, groups = conditioning_count(row.get("conditioning"))
-        samples = split_samples(row.get("sample", ""))
+        samples = split_samples(row.get("sample", ""), (row.get("metadata") or {}).get("sample_count"))
 
         def problem(column, message):
             problems.append({"row": index, "sheet": sheet, "column": column, "message": message})

@@ -61,7 +61,18 @@ export function piecesPerSample(value: string): number | null {
   }
   return total >= 1 && total <= 500 ? total : null
 }
-const samplesOf = (value: string) => value.split(/[,;\n]/).map(item => item.trim()).filter(Boolean)
+/** Mirror of backend prepsheet.split_samples: "1-24" is 1 … 24, and a bare number equal to the
+ *  sheet's "# of samples" is that many samples numbered from 1. */
+function samplesOf(value: string, sheetCount?: unknown): string[] {
+  const items = value.split(/[,;\n]/).map(item => item.trim()).filter(Boolean)
+  const numbered = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, i) => String(first + i))
+  if (typeof sheetCount === 'number' && sheetCount > 1 && items.length === 1 && items[0] === String(sheetCount)) return numbered(1, sheetCount)
+  return items.flatMap(item => {
+    const range = /^(\d+)\s*[-–]\s*(\d+)$/.exec(item)
+    const first = range ? Number(range[1]) : 0, last = range ? Number(range[2]) : -1
+    return range && first <= last && last - first < 500 ? numbered(first, last) : [item]
+  })
+}
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
   if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical((value as Record<string, unknown>)[key])).join(',') + '}'
@@ -80,7 +91,7 @@ function check(headers: Record<string, PrepHeader>, rows: PrepRow[]) {
     const before = problems.length
     const add = (column: string, message: string) => problems.push({ row: index, sheet: row.sheet, column, message })
     if (row.test.trim()) previous[row.sheet] = row.test.trim()
-    const count = piecesPerSample(row.conditioning), samples = samplesOf(row.sample)
+    const count = piecesPerSample(row.conditioning), samples = samplesOf(row.sample, row.metadata?.sample_count)
     if (!projectOf(headers[row.sheet])) add('project_number', 'Enter the Oracle project or LabWare # for this sheet.')
     if (!previous[row.sheet]) add('test', 'Enter the test.')
     if (!row.conditions.trim()) add('conditions', 'Enter the conditions (treatment).')
@@ -365,7 +376,7 @@ export default function BatchWizard({ config, healthy }: { config: Config; healt
           <div className="table-wrap"><table className="prep-table prep-sheet-table">
             <thead><tr>{COLUMNS.map(([column, label]) => <th key={column} className={'col-' + column}>{label}</th>)}<th><span className="visually-hidden">Row tools</span></th></tr></thead>
             <tbody>{indexed.map(({ row, index }, position) => {
-              const pieces = piecesPerSample(row.conditioning), samples = samplesOf(row.sample)
+              const pieces = piecesPerSample(row.conditioning), samples = samplesOf(row.sample, row.metadata?.sample_count)
               const notes = (row.metadata?.warnings as string[] | undefined)?.length || 0
               return <tr key={index} data-row={index}>
                 {COLUMNS.map(([column, label]) => {

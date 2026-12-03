@@ -10,6 +10,87 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOMS = ("ppe-door", "shared-door", "footwear-door")
+ROTATIONS = (0, 90, 180, 270)
+
+
+def _write_json(path, value):
+    """Replace a small state file so a power cut leaves the old or the new copy, never half of one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    with open(temporary, "w") as stream:
+        json.dump(value, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+    folder = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def _state_dir():
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+
+
+class Display:
+    """Screen orientation chosen in Station settings, kept on disk and re-applied whenever the screen
+    differs (at login the desktop's own startup list may set another rotation first)."""
+
+    def __init__(self, path=None, run=subprocess.run):
+        self.path = Path(path) if path else _state_dir() / "fabric-scanner-rotation.json"
+        self.run = run
+        self.lock = threading.Lock()
+        self.current = None
+
+    def saved(self):
+        try:
+            value = json.loads(self.path.read_text()).get("rotation")
+        except (OSError, ValueError, AttributeError):
+            return None
+        return value if value in ROTATIONS else None
+
+    def save(self, rotation):
+        if type(rotation) is not int or rotation not in ROTATIONS:
+            raise ValueError("Rotation must be 0, 90, 180 or 270.")
+        with self.lock:
+            if self.saved() != rotation:
+                _write_json(self.path, {"rotation": rotation})
+        self.apply()
+
+    def outputs(self):
+        """[(name, rotation)] for each enabled screen; the built-in DSI panel when there is one."""
+        result = self.run(["wlr-randr"], capture_output=True, text=True, timeout=10, check=False)
+        found, name, enabled, transform = [], None, False, None
+        for line in (result.stdout or "").splitlines() + [""]:
+            if line and not line[0].isspace() or not line:
+                if name and enabled:
+                    found.append((name, 0 if transform == "normal" else int(transform) if (transform or "").isdigit() else None))
+                name, enabled, transform = (line.split()[0] if line else None), False, None
+            elif line.strip().startswith("Enabled:"):
+                enabled = line.split(":", 1)[1].strip() == "yes"
+            elif line.strip().startswith("Transform:"):
+                transform = line.split(":", 1)[1].strip()
+        panels = [item for item in found if item[0].startswith("DSI-")]
+        return panels or found
+
+    def apply(self):
+        wanted = self.saved()
+        with self.lock:
+            outputs = self.outputs()
+            if outputs:
+                self.current = outputs[0][1]
+            if wanted is None:
+                return
+            for name, rotation in outputs:
+                if rotation != wanted:
+                    self.run(["wlr-randr", "--output", name, "--transform", "normal" if wanted == 0 else str(wanted)],
+                             check=False, timeout=10)
+                    self.current = wanted
+
+    def shown(self):
+        saved = self.saved()
+        return saved if saved is not None else self.current
 
 
 class RoomMemory:
@@ -17,8 +98,7 @@ class RoomMemory:
     reboot or power cut; the page asks for this copy when it starts and restores it."""
 
     def __init__(self, path=None):
-        state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-        self.path = Path(path) if path else state / "fabric-scanner-room.json"
+        self.path = Path(path) if path else _state_dir() / "fabric-scanner-room.json"
         self.lock = threading.Lock()
 
     def load(self):
@@ -34,18 +114,7 @@ class RoomMemory:
         with self.lock:
             if self.load() == station:
                 return
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = self.path.with_suffix(".tmp")
-            with open(temporary, "w") as stream:
-                json.dump({"station": station}, stream)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.path)
-            folder = os.open(self.path.parent, os.O_RDONLY)
-            try:
-                os.fsync(folder)
-            finally:
-                os.close(folder)
+            _write_json(self.path, {"station": station})
 
 
 class Health:
@@ -120,8 +189,9 @@ def exit_kiosk():
         logging.error("Exit kiosk mode failed: %s", error)
 
 
-def handler_for(health, clock=time.monotonic, on_exit=exit_kiosk, room=None):
+def handler_for(health, clock=time.monotonic, on_exit=exit_kiosk, room=None, display=None):
     room = room or RoomMemory()
+    display = display or Display()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -154,12 +224,14 @@ def handler_for(health, clock=time.monotonic, on_exit=exit_kiosk, room=None):
                 health.observe(payload, clock())
                 if payload.get("station") is not None:   # sent only after the page restored the saved room
                     room.save(payload["station"])
+                if payload.get("rotation") is not None:  # sent once, when staff pick an orientation
+                    display.save(payload["rotation"])
             except (ValueError, json.JSONDecodeError):
                 self.send_error(400)
                 return
-            except OSError:
-                logging.exception("Could not save the selected room.")
-            body = json.dumps({"station": room.load()}).encode()
+            except (OSError, subprocess.SubprocessError):
+                logging.exception("Could not save a station setting.")
+            body = json.dumps({"station": room.load(), "rotation": display.shown()}).encode()
             self.send_response(200)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Type", "application/json")
@@ -176,7 +248,8 @@ def handler_for(health, clock=time.monotonic, on_exit=exit_kiosk, room=None):
 def run():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     health = Health(time.monotonic())
-    server = ThreadingHTTPServer(("127.0.0.1", 8765), handler_for(health))
+    display = Display()
+    server = ThreadingHTTPServer(("127.0.0.1", 8765), handler_for(health, display=display))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     while True:
@@ -195,6 +268,10 @@ def run():
             except (OSError, subprocess.TimeoutExpired) as error:
                 # A transient systemd failure must not kill the watchdog itself.
                 logging.error("Browser restart failed: %s", error)
+        try:
+            display.apply()   # keeps the saved orientation after login, a screen reconnect or a desktop reset
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            logging.error("Could not apply the screen orientation: %s", error)
         time.sleep(2)
 
 

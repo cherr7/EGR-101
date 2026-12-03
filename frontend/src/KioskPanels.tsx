@@ -115,6 +115,13 @@ export function KioskSettings({ rooms, station, roomLocked, onChooseRoom, idleMi
   idleMinutes: number; onIdleMinutes: (minutes: number) => void; info: StationInfo; onClose: () => void
 }) {
   const [packageBuilt, setPackageBuilt] = useState<string | null>(null)
+  const screen = window as unknown as { fabricSetRotation?: (degrees: number) => void; fabricRotation?: number | null }
+  const [rotation, setRotation] = useState<number | null>(() => screen.fabricRotation ?? null)
+  useEffect(() => {
+    const update = () => setRotation(screen.fabricRotation ?? null)
+    window.addEventListener('fabric-rotation', update)
+    return () => window.removeEventListener('fabric-rotation', update)
+  }, [screen])
   const [exitStep, setExitStep] = useState(0), [countdown, setCountdown] = useState(0), [exitState, setExitState] = useState<'' | 'sending' | 'sent' | 'failed'>('')
   useEffect(() => {
     let alive = true
@@ -168,6 +175,13 @@ export function KioskSettings({ rooms, station, roomLocked, onChooseRoom, idleMi
           {IDLE_CHOICES.map(minutes => <button key={minutes} type="button" aria-pressed={idleMinutes === minutes} onClick={() => onIdleMinutes(minutes)}>{minutes ? `${minutes} min` : 'Off'}</button>)}
         </div>
       </section>
+      {screen.fabricSetRotation && <section aria-label="Screen orientation">
+        <div className="kiosk-settings-choices" role="group" aria-label="Screen orientation">
+          <span>Screen</span>
+          {[0, 90, 180, 270].map(degrees => <button key={degrees} type="button" aria-pressed={rotation === degrees}
+            onClick={() => { setRotation(degrees); screen.fabricSetRotation!(degrees) }}>{degrees}°</button>)}
+        </div>
+      </section>}
       <section aria-label="Scanner setup">
         <ol className="kiosk-setup-codes">
           {SCANNER_SETUP_CODES.map((code, index) => <li key={code.payload}>

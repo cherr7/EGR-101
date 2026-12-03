@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import subprocess
 import tempfile
 from pathlib import Path
 import threading
@@ -92,11 +93,11 @@ class WatchdogTests(unittest.TestCase):
             endpoint = "http://127.0.0.1:" + str(server.server_port) + "/heartbeat"
             request = urllib.request.Request(endpoint, data=json.dumps(dict(focused=True, visible=True, capture_ready=True)).encode(), headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(request) as response:
-                self.assertEqual((response.status, json.load(response)), (200, {"station": None}))
+                self.assertEqual((response.status, json.load(response)["station"]), (200, None))
             # A room picked on the screen is saved to disk and survives a new watchdog (a reboot).
             chosen = dict(focused=True, visible=True, capture_ready=True, station="ppe-door")
             with urllib.request.urlopen(urllib.request.Request(endpoint, data=json.dumps(chosen).encode())) as response:
-                self.assertEqual(json.load(response), {"station": "ppe-door"})
+                self.assertEqual(json.load(response)["station"], "ppe-door")
             self.assertEqual(module.RoomMemory(Path(folder) / "room.json").load(), "ppe-door")
             with self.assertRaises(urllib.error.HTTPError) as bad:
                 urllib.request.urlopen(urllib.request.Request(endpoint, data=json.dumps({**chosen, "station": "lobby"}).encode()))
@@ -140,3 +141,34 @@ class WatchdogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DisplayTest(unittest.TestCase):
+    SCREEN = "DSI-2 \"(null)\"\n  Enabled: yes\n  Transform: {}\nHDMI-A-1 \"x\"\n  Enabled: yes\n  Transform: normal\n"
+
+    def test_saved_orientation_survives_a_restart_and_is_reapplied(self):
+        state = {"transform": "270"}
+        calls = []
+
+        def run(command, **_):
+            calls.append(command)
+            if command == ["wlr-randr"]:
+                return subprocess.CompletedProcess(command, 0, self.SCREEN.format(state["transform"]), "")
+            state["transform"] = command[-1]
+            return subprocess.CompletedProcess(command, 0, "", "")
+        path = Path(tempfile.mkdtemp()) / "rotation.json"
+        display = module.Display(path, run=run)
+        display.apply()
+        self.assertEqual(display.shown(), 270)                 # nothing saved: report what the screen shows
+        display.save(90)
+        self.assertEqual(state["transform"], "90")
+        self.assertIn(["wlr-randr", "--output", "DSI-2", "--transform", "90"], calls)
+        self.assertNotIn("HDMI-A-1", [c[2] for c in calls if len(c) > 2])   # only the built-in panel turns
+        state["transform"] = "270"                             # login startup list rotates it back
+        again = module.Display(path, run=run)                  # a new watchdog after reboot
+        again.apply()
+        self.assertEqual((state["transform"], again.shown()), ("90", 90))
+        display.save(0)
+        self.assertEqual(state["transform"], "normal")
+        with self.assertRaises(ValueError):
+            display.save(45)

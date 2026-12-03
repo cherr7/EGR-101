@@ -14,6 +14,9 @@
   const ROOMS = ['ppe-door', 'shared-door', 'footwear-door'];
   const STATION_KEY = 'fabric-tracker.station';
   let restored = false;
+  // Screen orientation from Station settings: sent once, saved and applied by the watchdog.
+  let rotation = null;
+  window.fabricSetRotation = degrees => { rotation = degrees; send(); };
   function current() { try { const value = localStorage.getItem(STATION_KEY); return ROOMS.includes(value) ? value : null; } catch { return null; } }
   function restore(saved) {
     restored = true;
@@ -35,10 +38,16 @@
         input_bridge:window.fabricInputBridgeReady===true,
         painting:performance.now()-lastFrame<5000,
         idle_seconds:Math.max(0,Math.floor((Date.now()-(window.fabricLastActivity||0))/1000)),
-        station:restored?current():null
+        station:restored?current():null,
+        rotation
       }),signal:controller.signal
     }).then(response=>response.status===200?response.json():null)
-      .then(value=>{ if(value&&!restored) restore(value.station); })
+      .then(value=>{
+        if(!value) return;
+        if(rotation!==null&&value.rotation===rotation) rotation=null;
+        if(value.rotation!==window.fabricRotation){ window.fabricRotation=value.rotation; window.dispatchEvent(new Event('fabric-rotation')); }
+        if(!restored) restore(value.station);
+      })
       .catch(()=>{}).finally(()=>clearTimeout(timer));
   }
   setInterval(send,2000);

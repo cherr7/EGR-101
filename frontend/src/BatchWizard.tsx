@@ -81,13 +81,11 @@ function check(headers: Record<string, PrepHeader>, rows: PrepRow[]) {
     const add = (column: string, message: string) => problems.push({ row: index, sheet: row.sheet, column, message })
     if (row.test.trim()) previous[row.sheet] = row.test.trim()
     const count = piecesPerSample(row.conditioning), samples = samplesOf(row.sample)
-    const expected = row.metadata?.sample_count
     if (!projectOf(headers[row.sheet])) add('project_number', 'Enter the Oracle project or LabWare # for this sheet.')
     if (!previous[row.sheet]) add('test', 'Enter the test.')
     if (!row.conditions.trim()) add('conditions', 'Enter the conditions (treatment).')
     if (count === null) add('conditioning', 'Enter the pieces per sample, e.g. 6 or 5 Warp, 5 Fill.')
     if (!samples.length) add('sample', 'Enter the sample number.')
-    else if (typeof expected === 'number' && samples.length !== expected) add('sample', `The sheet lists ${expected} sample(s); enter ${expected} sample number(s).`)
     else if (new Set(samples).size !== samples.length) add('sample', 'A sample number is repeated in this row.')
     if (problems.length === before) { stacks += samples.length; specimens += samples.length * (count || 0) }
   })

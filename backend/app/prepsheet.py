@@ -75,9 +75,8 @@ def resolve(headers: dict, rows: list[dict]) -> tuple[list[dict], list[dict]]:
             problem("conditioning", "Enter the pieces per sample, e.g. 6 or 5 Warp, 5 Fill.")
         if not samples:
             problem("sample", "Enter the sample number.")
-        expected = row.get("metadata", {}).get("sample_count")
-        if isinstance(expected, int) and samples and len(samples) != expected:
-            problem("sample", f"The sheet lists {expected} sample(s); enter {expected} sample number(s).")
+        # The sheet's "# of samples" is shown next to the cell as a hint only: staff may register fewer or
+        # more samples than it lists (spares, shared samples, a partial delivery).
         if len(set(samples)) != len(samples):
             problem("sample", "A sample number is repeated in this row.")
         if problems and problems[-1]["row"] == index:

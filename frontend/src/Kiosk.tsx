@@ -37,7 +37,7 @@ export default function Kiosk({ config, healthy }: { config: Config; healthy: bo
   const inputStatusRef = useRef(inputStatus); inputStatusRef.current = inputStatus
   const [station, setStation] = useState(() => stationConfig ? localStorage.getItem('fabric-tracker.station') || stationConfig.stationId || 'shared-door' : new URLSearchParams(location.search).get('station') || localStorage.getItem('fabric-tracker.station') || 'shared-door')
   const [direction, setDirection] = useState<'IN' | 'OUT'>(() => localStorage.getItem('fabric-tracker.direction') === 'OUT' ? 'OUT' : 'IN')
-  const [scope, setScope] = useState<'stack' | 'specimen'>(() => localStorage.getItem('fabric-tracker.scope') === 'specimen' ? 'specimen' : 'stack'), [busy, setBusy] = useState(false), [pending, setPending] = useState<Movement | null>(() => stored<Movement>(PENDING_KEY))
+  const [scope, setScope] = useState<'stack' | 'specimen' | 'test'>(() => { const saved = localStorage.getItem('fabric-tracker.scope'); return saved === 'specimen' || saved === 'test' ? saved : 'stack' }), [busy, setBusy] = useState(false), [pending, setPending] = useState<Movement | null>(() => stored<Movement>(PENDING_KEY))
   const [pendingUndo, setPendingUndo] = useState<PendingUndo | null>(() => stored<PendingUndo>(UNDO_KEY)), [undoMessage, setUndoMessage] = useState(''), [noticeVersion, setNoticeVersion] = useState(0), [errorKind, setErrorKind] = useState<ErrorKind>('scan')
   const [selection, setSelection] = useState<Selection | null>(null), [acknowledge, setAcknowledge] = useState<Acknowledgment | null>(null)
   const [detail, setDetail] = useState<Stack | null>(null), [events, setEvents] = useState<ActivityItem[]>([])
@@ -208,7 +208,7 @@ export default function Kiosk({ config, healthy }: { config: Config; healthy: bo
     if (!healthy || blocked || inFlight.current) return
     clearTimeout(greenTimer.current); feedbackRevision.current++
     inFlight.current = true; setBusy(true); setError(''); setUndoMessage(''); setResult(null); setGreen(false)
-    try { const stack = await post<Stack>('/lookup', { code }); if (!active.current) return; setDetail(stack); if (scope === 'specimen') { const scanned = stack.specimens.find(s => s.id === stack.scanned_specimen_id); const eligible = scanned && (direction === 'IN' ? !entryOf(scanned) : scanned.state === 'IN'); setSelection({ stack, code, direction, ids: eligible ? [scanned!.id] : [] }); return } const id = await nextRequestId(station); if (!active.current) return; inFlight.current = false; await submit({ request_id: id, station_id: station, code, direction, scope: 'stack', expected_version: stack.version }, stack) }
+    try { const stack = await post<Stack>('/lookup', { code }); if (!active.current) return; setDetail(stack); if (scope === 'specimen') { const scanned = stack.specimens.find(s => s.id === stack.scanned_specimen_id); const eligible = scanned && (direction === 'IN' ? !entryOf(scanned) : scanned.state === 'IN'); setSelection({ stack, code, direction, ids: eligible ? [scanned!.id] : [] }); return } const id = await nextRequestId(station); if (!active.current) return; inFlight.current = false; await submit({ request_id: id, station_id: station, code, direction, scope: scope === 'test' ? 'test' : 'stack', expected_version: stack.version }, stack) }
     catch (err) { if (active.current) reportError((err as Error).message) } finally { inFlight.current = false; if (active.current) setBusy(false) }
   }
   const panelOnly = panel !== null && !transactionBlocked
@@ -319,6 +319,8 @@ export default function Kiosk({ config, healthy }: { config: Config; healthy: bo
             onClick={() => { clearFeedback(); setScope('stack') }}>Stack</button>
           <button type="button" aria-pressed={scope === 'specimen'} disabled={blocked}
             onClick={() => { clearFeedback(); setScope('specimen') }}>Individual</button>
+          <button type="button" aria-pressed={scope === 'test'} disabled={blocked} title="One scan moves every stack of this LabWare # and test"
+            onClick={() => { clearFeedback(); setScope('test') }}>Test</button>
         </div>
         <div className="scanner-network">
           <div className="scanner-status"><span className={'scanner-connection ' + (healthy ? 'online' : 'offline')} role="status"><i aria-hidden="true" />{healthy ? 'Online' : 'Offline'}</span></div>
@@ -411,8 +413,10 @@ export default function Kiosk({ config, healthy }: { config: Config; healthy: bo
       </Modal>}
       {acknowledge && <Modal title="Early checkout" onClose={() => !busy && setAcknowledge(null)}>
         <div className="modal-body"><div className="notice warning">These haven’t finished 24 hours. Taking them out now records them as not fully conditioned.</div>
-          <div className="early-list">{early.map(s => <div key={s.id}><b>Specimen {specimenNumber(s.number)}</b><span>{elapsed(entryOf(s))} of 24h</span></div>)}</div>
-          {!early.length && <p>{acknowledge.result.message}</p>}
+          {acknowledge.request.scope === 'test'
+            ? <><p>{acknowledge.result.message}</p><div className="early-list">{(acknowledge.result.specimens || []).map(s => <div key={s.id}><b>Stack {s.stack_id} · Specimen {specimenNumber(s.number)}</b><span>{elapsed(s.entered_at)} of 24h</span></div>)}</div></>
+            : <><div className="early-list">{early.map(s => <div key={s.id}><b>Specimen {specimenNumber(s.number)}</b><span>{elapsed(entryOf(s))} of 24h</span></div>)}</div>
+              {!early.length && <p>{acknowledge.result.message}</p>}</>}
         </div>
         <div className="modal-actions"><button className="button secondary" onClick={() => setAcknowledge(null)}>Keep in room</button>
           <button className="button danger" disabled={!healthy || busy || !!pending} onClick={() => {

@@ -106,7 +106,7 @@ class MovementBody(BaseModel):
     station_id: str
     code: str
     direction: Literal["IN", "OUT"]
-    scope: Literal["stack", "specimen", "selection"] = "stack"
+    scope: Literal["stack", "specimen", "selection", "test"] = "stack"
     selected_specimen_ids: list[int] | None = None
     expected_version: int | None = Field(default=None, ge=0)
     acknowledge_early: bool = False

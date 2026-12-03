@@ -98,8 +98,8 @@ def _font() -> str:
 
 def _text_lines(row: dict, font: str, width_mm: float, size: float = FONT_SIZE) -> list[str]:
     """Every field in full, wrapped to the text column instead of cut off."""
-    fields = [row["project_number"], row["material_ref"], row["test_code"], row["preconditioning_code"],
-              f'Specimen {row["stack_id"]} · Piece {row["specimen_number"]:02d}',   # no total: edits change it
+    fields = [row["project_number"], f'Sample {row["material_ref"]}', row["test_code"], row["preconditioning_code"],
+              f'Stack {row["stack_id"]} · Specimen {row["specimen_number"]:02d}',   # no total: edits change it
               ("DEMO " if row["is_demo"] else "") + "No. " + row["barcode_payload"]]
     width = width_mm * MM - 2 * SIDE - CODE - GAP
     lines = []

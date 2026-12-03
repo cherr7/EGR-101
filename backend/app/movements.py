@@ -44,6 +44,8 @@ def process_movement(db, body):
         stack, scanned = resolve_code(db, body.code)
     except HTTPException as error:
         return finish("rejected", str(error.detail))
+    if body.scope == "test":
+        return _move_test(db, body, station, stack, request_id, finish)
     stack = db.scalar(select(Stack).where(Stack.id == stack.id).with_for_update().execution_options(populate_existing=True))
     specimens = list(db.scalars(select(Specimen).where(Specimen.stack_id == stack.id, Specimen.removed_at.is_(None)).order_by(Specimen.id).with_for_update().execution_options(populate_existing=True)))
     now = utcnow()
@@ -114,3 +116,80 @@ def process_movement(db, body):
     db.flush()
     return finish("committed", f"Recorded {body.direction} for {len(changed)} specimen(s).", stack, changed, event_id=event.id,
                   early_exit_acknowledged=bool(early))
+
+
+def _move_test(db, body, station, scanned_stack, request_id, finish):
+    """Test mode: one scan moves every specimen of every stack with the same project (LabWare #) and test,
+    across all samples and conditions. Each stack gets its own movement event, so undo stays per stack."""
+    stacks = list(db.scalars(select(Stack).where(
+        Stack.project_id == scanned_stack.project_id, Stack.test_code == scanned_stack.test_code,
+        Stack.is_demo.is_(scanned_stack.is_demo)).order_by(Stack.id).with_for_update()
+        .execution_options(populate_existing=True)))
+    scanned = next(s for s in stacks if s.id == scanned_stack.id)
+    if body.expected_version is not None and body.expected_version != scanned.version:
+        return finish("rejected", "The stack changed. Scan again and review the current selection.", scanned)
+    specimens = list(db.scalars(select(Specimen).where(
+        Specimen.stack_id.in_([s.id for s in stacks]), Specimen.removed_at.is_(None))
+        .order_by(Specimen.id).with_for_update().execution_options(populate_existing=True)))
+    now = utcnow()
+    sessions = list(db.scalars(select(ConditioningSession).where(
+        ConditioningSession.specimen_id.in_([p.id for p in specimens]), ConditioningSession.voided.is_(False)
+    ).execution_options(populate_existing=True))) if specimens else []
+    period = {s.specimen_id: s for s in sessions}
+    active = {p.id: period[p.id] if p.id in period and period[p.id].exited_at is None else None for p in specimens}
+    if body.direction == "IN":
+        changed = [p for p in specimens if p.id not in period]
+    else:   # Only what is inside this room; the rest of the test may be elsewhere or not yet in.
+        changed = [p for p in specimens if active[p.id] is not None and active[p.id].room_id == station.room_id]
+    if not changed:
+        return finish("already_recorded", f"Nothing in test {scanned.test_code} left to record {body.direction} here; "
+                      "original timestamps preserved.", scanned)
+    if body.direction == "OUT" and any(now < active[p.id].entered_at for p in changed):
+        return finish("rejected", "The server clock is before the recorded entry. Check the timestamps before checkout.", scanned)
+    hours = station.room.required_hours
+    early = [p for p in changed if body.direction == "OUT" and now < active[p.id].entered_at + timedelta(hours=hours)]
+    if early and not body.acknowledge_early:
+        return finish("acknowledgment_required", f"{len(early)} specimen(s) in test {scanned.test_code} have not completed "
+                      f"{hours:g} hours. Acknowledge their early removal.", scanned,
+                      specimens=[{"id": p.id, "number": p.number, "stack_id": p.stack_id, "entered_at": iso(active[p.id].entered_at),
+                                  "due_at": iso(active[p.id].entered_at + timedelta(hours=hours))}
+                                 for p in sorted(early, key=lambda p: (p.stack_id, p.number))])
+    if body.acknowledge_early and body.expected_version is None:
+        return finish("rejected", "Review the current stack before acknowledging early removal.", scanned)
+    by_stack = {}
+    for specimen in changed:
+        by_stack.setdefault(specimen.stack_id, []).append(specimen)
+    events = []
+    for stack in stacks:
+        moving = by_stack.get(stack.id)
+        if not moving:
+            continue
+        before = snapshot(db, moving)
+        for specimen in moving:
+            if body.direction == "IN":
+                db.add(ConditioningSession(specimen_id=specimen.id, room_id=station.room_id,
+                                           entered_at=now, recorded_at=now, source="scan"))
+            else:
+                session = active[specimen.id]
+                session.exited_at = now
+                session.incomplete = specimen in early
+                session.early_exit_acknowledged = specimen in early
+        db.flush()
+        event = AuditEvent(stack_id=stack.id, kind="movement", direction=body.direction,
+                           actor=station.id, recorded_at=now, specimen_ids=[p.id for p in moving], room_id=station.room_id,
+                           payload={"request_id": request_id, "station_id": station.id, "room_id": station.room_id,
+                                    "occurred_at": iso(now), "scope": "test", "test_code": scanned.test_code,
+                                    "early_exit_acknowledged": any(p in early for p in moving),
+                                    "before": before, "after": snapshot(db, moving)})
+        db.add(event)
+        db.flush()
+        for specimen in moving:
+            specimen.revision += 1
+            specimen.last_event_id = event.id
+        stack.version += 1
+        events.append(event)
+    db.flush()
+    scanned_event = next((e for e in events if e.stack_id == scanned.id), events[0])
+    return finish("committed", f"Recorded {body.direction} for {len(changed)} specimen(s) in {len(events)} "
+                  f"stack(s) of test {scanned.test_code}.", scanned, changed, event_id=scanned_event.id,
+                  stack_ids=[e.stack_id for e in events], early_exit_acknowledged=bool(early))

@@ -394,3 +394,22 @@ def test_early_checkout_dynamic_room_hours(client, stack_factory, db):
         shared_room.required_hours = original_hours
         db.commit()
 
+
+
+def test_test_scope_moves_every_stack_of_the_same_labware_and_test(client, stack_factory):
+    a = stack_factory(count=3, material="1", treatment="AR", test="Flame")
+    b = stack_factory(count=2, material="2", treatment="5L", test="Flame")
+    other_test = stack_factory(count=4, material="1", treatment="AR", test="Heat")
+    other_job = stack_factory(count=2, project="LW-OTHER", material="1", treatment="AR", test="Flame")
+    entered, _ = move(client, a, "IN", "test")
+    assert entered["status"] == "committed" and entered["affected_count"] == 5
+    assert sorted(entered["stack_ids"]) == sorted([a["id"], b["id"]])
+    assert all(s["state"] == "IN" for s in detail(client, b)["specimens"])
+    assert all(s["state"] != "IN" for st in (other_test, other_job) for s in detail(client, st)["specimens"])
+    again, _ = move(client, b, "IN", "test")
+    assert again["status"] == "already_recorded"
+    early, _ = move(client, b, "OUT", "test")
+    assert early["status"] == "acknowledgment_required" and len(early["specimens"]) == 5
+    out, _ = move(client, b, "OUT", "test", expected_version=early["version"], acknowledge_early=True)
+    assert out["status"] == "committed" and out["affected_count"] == 5
+    assert all(s["state"] == "OUT" for st in (a, b) for s in detail(client, st)["specimens"])

@@ -47,19 +47,28 @@ function restoredReview(): Review {
   return fresh()
 }
 
-/** Mirror of backend prepsheet.conditioning_count: '6', '5 Warp, 5 Fill', '3 15x15'. */
-export function piecesPerSample(value: string): number | null {
+/** Mirror of backend prepsheet.conditioning_count: '6', '5 Warp, 5 Fill', '3 15x15'.
+ *  Returns the pieces of each stack: '3 Warp, 3 Fill' is two stacks of 3. */
+export function pieceGroups(value: string): number[] | null {
   const text = value.trim()
-  if (/^\d+(\.0+)?$/.test(text)) { const n = Math.floor(Number(text)); return n >= 1 && n <= 500 ? n : null }
+  const ok = (n: number) => (n >= 1 && n <= 500 ? [n] : null)
+  if (/^\d+(\.0+)?$/.test(text)) return ok(Math.floor(Number(text)))
   const panel = /^(\d+)\s+\d+(?:\.\d+)?\s*[x×]\s*\d+(?:\.\d+)?(?:\s*(?:in|inch|inches|cm|mm|["″]))?$/i.exec(text)
-  if (panel) { const n = Number(panel[1]); return n >= 1 && n <= 500 ? n : null }
-  let total = 0
-  for (const piece of text.split(/\s*(?:,|\+|;|\band\b)\s*/i)) {
-    const match = /^(\d+)\s*(Warp|Fill|Contact|Spaced|Length|Width)\s*$/i.exec(piece)
-    if (!match) return null
-    total += Number(match[1])
+  if (panel) return ok(Number(panel[1]))
+  const pieces = text.split(/\s*(?:,|\+|;|\band\b)\s*/i)
+  const word = pieces.length > 1 ? /^(\d+)\s*([A-Za-z][A-Za-z /-]*?)\s*$/ : /^(\d+)\s*(Warp|Fill|Contact|Spaced|Length|Width)\s*$/i
+  const counts: number[] = []
+  for (const piece of pieces) {
+    const match = word.exec(piece)
+    if (!match || !Number(match[1])) return null
+    counts.push(Number(match[1]))
   }
-  return total >= 1 && total <= 500 ? total : null
+  const total = counts.reduce((a, b) => a + b, 0)
+  return total >= 1 && total <= 500 ? counts : null
+}
+export function piecesPerSample(value: string): number | null {
+  const groups = pieceGroups(value)
+  return groups ? groups.reduce((a, b) => a + b, 0) : null
 }
 /** Mirror of backend prepsheet.split_samples: "1-24" is 1 … 24, and a bare number equal to the
  *  sheet's "# of samples" is that many samples numbered from 1. */
@@ -99,7 +108,7 @@ function check(headers: Record<string, PrepHeader>, rows: PrepRow[]) {
     if (count === null) add('conditioning', 'Enter the pieces per sample, e.g. 6 or 5 Warp, 5 Fill.')
     if (!samples.length) add('sample', 'Enter the sample number.')
     else if (new Set(samples).size !== samples.length) add('sample', 'A sample number is repeated in this row.')
-    if (problems.length === before) { stacks += samples.length; specimens += samples.length * (count || 0) }
+    if (problems.length === before) { stacks += samples.length * (pieceGroups(row.conditioning)?.length || 1); specimens += samples.length * (count || 0) }
   })
   return { problems, stacks, specimens }
 }
@@ -388,7 +397,7 @@ export default function BatchWizard({ config, healthy }: { config: Config; healt
                       list={column === 'conditions' ? 'treatments' : undefined}
                       placeholder={column === 'test' && position > 0 ? '〃 same as above' : ''}
                       onChange={e => setCell(index, column, e.target.value)} />
-                    {column === 'conditioning' && row.conditioning && pieces !== null && <small className="cell-hint">{pieces} pieces</small>}
+                    {column === 'conditioning' && row.conditioning && pieces !== null && <small className="cell-hint">{(pieceGroups(row.conditioning)?.length || 1) > 1 ? `${pieceGroups(row.conditioning)!.length} stacks per sample, ${pieces} pieces` : `${pieces} pieces`}</small>}
                     {column === 'sample' && samples.length > 1 && <small className="cell-hint">{samples.length} stacks</small>}
                     {column === 'sample' && typeof row.metadata?.sample_count === 'number' && <small className="cell-hint">sheet: {String(row.metadata.sample_count)} sample(s)</small>}
                   </td>

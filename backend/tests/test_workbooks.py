@@ -98,12 +98,15 @@ def test_fake_thirty_sample_sheet_registers_one_stack_per_row(client):
     assert len(draft["rows"]) == 30 and draft["problems"] == []
     assert list(draft["headers"]) == ["Preparation"] and draft["headers"]["Preparation"]["project_number"] == "00101-FAKE"
     assert [row["test"] for row in draft["rows"][:5]] == ["Flame (ASTM D6413)", "", "", "", "Flame (ASTM D6413)"]
-    assert draft["stack_count"] == 30 and draft["specimen_count"] == 16 * 10 + 8 * 3 + 4 * 8 + 2 * 6
+    # '5 Warp, 5 Fill' and '4 Contact, 4 Spaced' rows are two stacks per sample.
+    assert draft["stack_count"] == 30 + 16 + 4 and draft["specimen_count"] == 16 * 10 + 8 * 3 + 4 * 8 + 2 * 6
     committed = client.post(f'/api/prep-drafts/{draft["id"]}/commit').json()
     stacks = [client.get(f"/api/stacks/{identifier}").json() for identifier in committed["stack_ids"]]
-    assert [s["material_ref"] for s in stacks] == [f"S-{n:03d}" for n in range(1, 31)]
+    assert sorted({s["material_ref"] for s in stacks}) == [f"S-{n:03d}" for n in range(1, 31)]
     assert {s["test_code"] for s in stacks[:4]} == {"Flame (ASTM D6413)"}
-    assert stacks[16]["specimen_count"] == 3 and stacks[0]["specimen_count"] == 10
+    assert [(s["material_ref"], s["metadata"]["piece_group"], s["specimen_count"]) for s in stacks[:2]] == \
+        [("S-001", "Warp", 5), ("S-001", "Fill", 5)]
+    assert stacks[32]["material_ref"] == "S-017" and stacks[32]["specimen_count"] == 3
 
 
 def test_one_row_with_several_sample_numbers_makes_one_stack_each(client):
@@ -347,3 +350,21 @@ def test_sample_counts_and_ranges_number_the_samples():
     assert split_samples("1-3, 7") == ["1", "2", "3", "7"]
     assert split_samples("22") == ["22"] and split_samples("3", 24) == ["3"]
     assert split_samples("A-1, 3-B, 2908324-1") == ["A-1", "3-B", "2908324-1"]
+
+
+def test_piece_groups_become_separate_stacks_named_on_the_label():
+    from app.exports import _label_rows, _text_lines, _font
+    from app.prepsheet import resolve
+    assert conditioning_count("3 Contact, 3 Spaced")[1] == [{"count": 3, "label": "Contact"}, {"count": 3, "label": "Spaced"}]
+    assert conditioning_count("2 Top, 4 Bottom")[0] == 6          # any word in a list
+    assert conditioning_count("24 hours")[0] is None               # but not a lone unknown word
+    stacks, problems = resolve({"S": {"labware_number": "2908324D1"}},
+                               [{"sheet": "S", "test": "Flame", "conditions": "AR", "conditioning": "3 Warp, 3 Fill",
+                                 "sample": "1-24", "metadata": {}}])
+    assert not problems and len(stacks) == 48 and sum(s["specimen_count"] for s in stacks) == 144
+    assert [s["metadata"]["piece_group"] for s in stacks[:2]] == ["Warp", "Fill"]
+    detail = {"id": 7, "project_number": "2908324D1", "material_ref": "1", "test_code": "Flame",
+              "preconditioning_code": "AR", "is_demo": False, "metadata": stacks[1]["metadata"],
+              "specimens": [{"id": 900, "number": 1}]}
+    lines = _text_lines(_label_rows(detail)[0], _font(), 62)
+    assert "AR · Fill" in lines and len(lines) == 6     # no extra line on the label

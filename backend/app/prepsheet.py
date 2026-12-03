@@ -2,7 +2,7 @@
 
 A blank Test repeats the one above. Project is the LabWare # (unique per job); the Oracle project is kept as detail, since one Oracle
 project spans several LabWare #s.
-One stack per sample number; the Conditioning column gives pieces per stack.
+One stack per sample number, or per sample and group for "3 Warp, 3 Fill"; the Conditioning column gives pieces per stack.
 """
 from __future__ import annotations
 
@@ -29,14 +29,16 @@ def conditioning_count(value) -> tuple[int | None, list[dict]]:
     if panel:
         count = int(panel.group(1))
         return (count if 1 <= count <= 500 else None), []
-    # These are physical subdivisions, not a sequence such as '24 hours'.
+    # Physical subdivisions, each registered as its own stack: '3 Warp, 3 Fill', '3 Contact, 3 Spaced'.
+    # Any word works in a list of two or more; alone, only the known ones (so '24 hours' is not a group).
     pieces = re.split(r"\s*(?:,|\+|;|\band\b)\s*", source, flags=re.I)
     groups = []
     for piece in pieces:
-        match = re.fullmatch(r"(\d+)\s*(Warp|Fill|Contact|Spaced|Length|Width)\s*", piece, re.I)
-        if not match:
+        word = r"[A-Za-z][A-Za-z /-]*?" if len(pieces) > 1 else "Warp|Fill|Contact|Spaced|Length|Width"
+        match = re.fullmatch(rf"(\d+)\s*({word})\s*", piece, re.I)
+        if not match or not int(match.group(1)):
             return None, []
-        groups.append({"count": int(match.group(1)), "label": match.group(2)})
+        groups.append({"count": int(match.group(1)), "label": match.group(2).strip()})
     total = sum(item["count"] for item in groups)
     return (total if 1 <= total <= 500 else None), groups
 
@@ -104,13 +106,14 @@ def resolve(headers: dict, rows: list[dict]) -> tuple[list[dict], list[dict]]:
         if problems and problems[-1]["row"] == index:
             continue
         for sample in samples:
-            stacks.append({
-                "project_number": project, "material_ref": sample, "test_code": test,
-                "preconditioning_code": treatment, "specimen_count": count,
-                "metadata": {**{key: value for key, value in row.get("metadata", {}).items() if key != "warnings"},
-                             "sheet": sheet, "sheet_row": index, "labware_number": header.get("labware_number", ""),
-                             "oracle_project_number": header.get("project_number", ""),
-                             "standard": header.get("standard", ""), "project_regime": header.get("regime", ""),
-                             "sample_type": row.get("sample_type", ""), "raw_tested_count": row.get("tested_count", ""),
-                             "raw_conditioning_count": row.get("conditioning", ""), "piece_groups": groups}})
+            for group in groups or [{"count": count, "label": ""}]:   # '3 Warp, 3 Fill': a Warp and a Fill stack
+                stacks.append({
+                    "project_number": project, "material_ref": sample, "test_code": test,
+                    "preconditioning_code": treatment, "specimen_count": group["count"],
+                    "metadata": {"piece_group": group["label"], **{key: value for key, value in row.get("metadata", {}).items() if key != "warnings"},
+                                 "sheet": sheet, "sheet_row": index, "labware_number": header.get("labware_number", ""),
+                                 "oracle_project_number": header.get("project_number", ""),
+                                 "standard": header.get("standard", ""), "project_regime": header.get("regime", ""),
+                                 "sample_type": row.get("sample_type", ""), "raw_tested_count": row.get("tested_count", ""),
+                                 "raw_conditioning_count": row.get("conditioning", ""), "piece_groups": groups}})
     return stacks, problems

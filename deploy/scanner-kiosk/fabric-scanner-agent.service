@@ -7,6 +7,9 @@ StartLimitIntervalSec=0
 Type=simple
 EnvironmentFile=-/opt/fabric-scanner/station.env
 Environment=PYTHONUNBUFFERED=1
+# Before each start, put releases/current back on a working release if a power cut damaged it (updater.py
+# recover). The copy under .guard still runs when the release's own files are empty; '-' never blocks the start.
+ExecStartPre=-/usr/bin/python3 /opt/fabric-scanner/releases/.guard/updater.py --recover
 ExecStart=/usr/bin/python3 /opt/fabric-scanner/bin/station-agent.py
 Restart=always
 RestartSec=10

@@ -12,10 +12,22 @@ import unittest
 import updater
 
 
+def release_files(version):
+    return {"ui/station-package.json": json.dumps({"release": version}).encode(), "ui/index.html": b"<html>",
+            "bin/station-agent.py": b"print('agent')\n", "bin/updater.py": b"print('updater')\n",
+            "bin/browser.sh": b"#!/bin/sh\n", "bin/watchdog.py": b"print('watchdog')\n",
+            "bin/input-bridge.py": b"print('input')\n"}
+
+
+def write_release(releases, version):
+    for name, data in release_files(version).items():
+        (releases / version / name).parent.mkdir(parents=True, exist_ok=True)
+        (releases / version / name).write_bytes(data)
+
+
 def make_package(version, extra=None):
     buffer = io.BytesIO()
-    files = {"ui/station-package.json": json.dumps({"release": version}).encode(), "ui/index.html": b"<html>",
-             "bin/station-agent.py": b"print('agent')\n", **(extra or {})}
+    files = {**release_files(version), **(extra or {})}
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
         for name, data in files.items():
             info = tarfile.TarInfo(name)
@@ -64,12 +76,12 @@ class UpdaterTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.releases = Path(folder.name)
-        (self.releases / "v1/ui").mkdir(parents=True)
-        (self.releases / "v1/ui/station-package.json").write_text(json.dumps({"release": "v1"}))
+        write_release(self.releases, "v1")
         (self.releases / "current").symlink_to("v1")
-        self.now, self.restarts, self.scheduled = 1000.0, 0, []
+        self.now, self.restarts, self.scheduled, self.boot_id = 1000.0, 0, [], "boot-1"
         self.updater = updater.Updater(self.fake.url, releases=self.releases, watchdog=self.fake.url,
-                                       restart=self.restart, schedule=self.scheduled.append, clock=lambda: self.now)
+                                       restart=self.restart, schedule=self.scheduled.append, clock=lambda: self.now,
+                                       boot=lambda: (self.boot_id, 0.0))
 
     def restart(self):
         self.restarts += 1
@@ -88,6 +100,81 @@ class UpdaterTests(unittest.TestCase):
         self.updater.tick()
         self.assertEqual(self.updater.state()["state"], "updated")
         self.assertTrue((self.releases / "v1").is_dir())          # kept for a manual rollback
+        self.assertEqual((self.releases / ".guard/updater.py").read_bytes(), b"print('updater')\n")
+        self.fake.healthy_age = None
+        self.boot_id = "boot-2"                                    # a later reboot changes nothing
+        self.assertFalse(self.updater.recover())
+        self.assertEqual(self.updater.running(), "v2")
+
+    def test_release_with_an_empty_file_is_refused(self):
+        self.fake.package = make_package("v2", {"bin/updater.py": b""})
+        self.fake.idle = 300
+        self.updater.tick()
+        self.assertFalse((self.releases / "v2").exists())
+        self.assertFalse(any(path.name.startswith(".partial") for path in self.releases.iterdir()))
+        self.assertEqual(self.updater.state()["state"], "failed")
+        self.assertIn("bin/updater.py is empty", self.updater.state()["error"])
+        self.assertEqual(self.updater.running(), "v1")
+
+    def test_damaged_download_on_disk_is_fetched_again_before_switching(self):
+        write_release(self.releases, "v2")
+        (self.releases / "v2/bin/station-agent.py").write_bytes(b"\0" * 64)   # zero-filled by a power cut
+        self.fake.idle = 300
+        self.updater.tick()
+        self.assertEqual(self.updater.running(), "v2")
+        self.assertEqual((self.releases / "v2/bin/station-agent.py").read_bytes(), b"print('agent')\n")
+
+    def test_never_points_current_at_a_damaged_release(self):
+        write_release(self.releases, "v2")
+        (self.releases / "v2/bin/browser.sh").write_bytes(b"")
+        self.updater.switch("v2")
+        self.assertEqual(self.updater.running(), "v1")
+        self.assertEqual(self.restarts, 0)
+        self.assertFalse((self.releases / "v2").exists())
+        self.assertEqual(self.updater.state()["state"], "failed")
+
+    def test_power_cut_during_update_rolls_back_at_boot(self):
+        """Pi C: switched to v2 and wrote pending, then lost power before the files reached the SD card."""
+        self.fake.idle = 300
+        self.updater.tick()
+        self.assertEqual(self.updater.running(), "v2")
+        self.assertEqual(self.updater.state()["state"], "pending")
+        for path in (self.releases / "v2").rglob("*"):
+            if path.is_file():
+                path.write_bytes(b"")
+        self.boot_id = "boot-2"
+        self.assertTrue(self.updater.recover())                    # what the .guard copy does before each unit starts
+        self.assertEqual(self.updater.running(), "v1")
+        self.assertFalse((self.releases / "v2").exists())          # downloaded again at the next try
+        self.assertEqual(self.updater.state()["state"], "rolled back")
+
+    def test_guard_command_recovers_a_pending_update_written_by_an_older_updater(self):
+        write_release(self.releases, "v2")
+        (self.releases / "current").unlink()
+        (self.releases / "current").symlink_to("v2")
+        (self.releases / "update.json").write_text(json.dumps({"state": "pending", "version": "v2", "previous": "v1",
+                                                                "at": 0}))
+        (self.releases / "v2/bin/station-agent.py").write_bytes(b"")
+        self.assertEqual(updater.main(["--recover", "--releases", str(self.releases)]), 0)
+        self.assertEqual(self.updater.running(), "v1")
+        self.assertEqual(self.updater.state()["state"], "rolled back")
+
+    def test_unconfirmed_update_across_a_reboot_rolls_back(self):
+        self.fake.idle = 300
+        self.updater.tick()
+        self.assertEqual(self.updater.running(), "v2")
+        self.boot_id = "boot-2"                                    # the verify timer died with the reboot
+        self.updater.tick()
+        self.assertEqual(self.updater.running(), "v1")
+        self.assertTrue((self.releases / "v2").is_dir())           # intact, so kept; retried after a while
+        self.assertEqual(self.updater.state()["state"], "rolled back")
+        self.assertEqual(self.restarts, 2)
+
+    def test_damaged_current_without_an_update_falls_back_to_the_newest_good_release(self):
+        write_release(self.releases, "v0")
+        (self.releases / "v1/bin/watchdog.py").write_bytes(b"")
+        self.assertTrue(self.updater.recover())
+        self.assertEqual(self.updater.running(), "v0")
 
     def test_switches_back_when_the_page_does_not_come_up(self):
         self.fake.idle = 300

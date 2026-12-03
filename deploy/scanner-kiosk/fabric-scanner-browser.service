@@ -7,6 +7,9 @@ StartLimitIntervalSec=0
 Type=simple
 Environment=KIOSK_URL=http://127.0.0.1:8080/station.html?station=shared-door#kiosk
 EnvironmentFile=-/opt/fabric-scanner/station.env
+# Before each start, put releases/current back on a working release if a power cut damaged it (updater.py
+# recover). The copy under .guard still runs when the release's own files are empty; '-' never blocks the start.
+ExecStartPre=-/usr/bin/python3 /opt/fabric-scanner/releases/.guard/updater.py --recover
 ExecStart=/opt/fabric-scanner/bin/browser.sh
 Restart=always
 RestartSec=3

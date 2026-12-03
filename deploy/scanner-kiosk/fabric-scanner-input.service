@@ -10,6 +10,9 @@ EnvironmentFile=-/opt/fabric-scanner/scanner.env
 Environment=PYTHONUNBUFFERED=1
 # ~/.local/state/fabric-scanner keeps the bridge session counter (input-bridge.py next_session_id).
 StateDirectory=fabric-scanner
+# Before each start, put releases/current back on a working release if a power cut damaged it (updater.py
+# recover). The copy under .guard still runs when the release's own files are empty; '-' never blocks the start.
+ExecStartPre=-/usr/bin/python3 /opt/fabric-scanner/releases/.guard/updater.py --recover
 ExecStart=/opt/fabric-scanner/input-env/bin/python /opt/fabric-scanner/bin/input-bridge.py
 Restart=always
 RestartSec=3

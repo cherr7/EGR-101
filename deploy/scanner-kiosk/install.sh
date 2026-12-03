@@ -110,10 +110,17 @@ install -m 0755 "$source_dir/browser.sh" "$source_dir/watchdog.py" "$source_dir/
 install -m 0644 "$source_dir/startup.html" "$releases/$release/bin/startup.html"
 chown -R "$kiosk_user:$kiosk_group" "$releases/$release"
 chmod -R a+rX "$releases/$release"
+# A known-good updater outside the release folders. Each kiosk unit runs it (--recover) before starting, so a
+# release left with empty files by a power cut is switched back without SSH. The updater refreshes it after
+# each confirmed update, so the kiosk user owns it.
+install -d -o "$kiosk_user" -g "$kiosk_group" "$releases/.guard"
+install -m 0755 -o "$kiosk_user" -g "$kiosk_group" "$source_dir/updater.py" "$releases/.guard/updater.py"
+sync
 ln -sfn "$release" "$releases/.current.new"
 mv -Tf "$releases/.current.new" "$releases/current"
 chown -h "$kiosk_user:$kiosk_group" "$releases/current"
 rm -f "$releases/update.json"
+sync
 for name in ui bin; do
     if [ -d "/opt/fabric-scanner/$name" ] && [ ! -L "/opt/fabric-scanner/$name" ]; then rm -rf "/opt/fabric-scanner/$name"; fi
     ln -sfn "releases/current/$name" "/opt/fabric-scanner/$name"

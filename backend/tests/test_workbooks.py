@@ -292,7 +292,7 @@ def test_sample_names_after_an_instruction_and_longer_prefixes():
     assert sample_identifiers("Shares samples with Heat Composite. Additional Prep not needed.", 1) == []
 
 
-def test_filled_job_assigns_sample_ids_drops_unordered_rows_and_reports_spares():
+def test_filled_job_assigns_sample_ids_and_drops_unordered_rows():
     result = inspect_workbook(workbook_bytes(filled_cells(), merges=("A5:A6", "B5:B6", "E5:E6", "K5:K6")), "job.xlsm")
     rows = stacks(result)
     # Heat has a blank '# of samples' (tested total 0): not ordered in this job.
@@ -303,8 +303,8 @@ def test_filled_job_assigns_sample_ids_drops_unordered_rows_and_reports_spares()
     assert all(row["specimen_count"] == 12 for row in rows)
     meta = rows[0]["metadata"]
     assert meta["sample_released"] == "R-100 (1-A)"
-    # 12 + 12 pieces cut per sample x 3 samples = 72 conditioned; 60 tested; 12 spares.
-    assert (meta["test_conditioned_pieces"], meta["test_tested_total"], meta["implied_spare_pieces"]) == (72, 60, 12)
+    # Counts come only from samples x pieces per sample; the sheet's "Total … to be Tested" is not used.
+    assert "implied_spare_pieces" not in meta
     assert not any("material/sample identifier" in w for row in rows for w in row["metadata"]["warnings"])
     assert any("left out" in warning for warning in result["warnings"])
 
@@ -329,7 +329,6 @@ def test_seam_template_without_samples_heading_and_merged_instruction_row():
     rows = stacks(inspect_workbook(workbook_bytes(cells, merges=("C7:F7",)), "seams.xlsm"))
     assert [(row["test_code"], row["material_ref"], row["specimen_count"]) for row in rows] == [
         ("Water Pen", "Sample 3", 4), ("Water Pen", "Sample 4", 4)]
-    assert rows[0]["metadata"]["implied_spare_pieces"] == 2
 
 
 def test_ordered_sheet_is_selected_even_when_not_first_and_versioned_formula_map_is_reference():
@@ -371,3 +370,5 @@ def test_piece_groups_become_separate_stacks_named_on_the_label():
               "specimens": [{"id": 900, "number": 1}]}
     lines = _text_lines(_label_rows(detail)[0], _font(), 62)
     assert "AR · Fill" in lines and len(lines) == 6     # no extra line on the label
+    named = _label_rows({**detail, "material_ref": "Sample A"})[0]
+    assert "Sample A" in _text_lines(named, _font(), 62) and "Sample Sample A" not in " ".join(_text_lines(named, _font(), 62))

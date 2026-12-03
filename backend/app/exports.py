@@ -100,7 +100,9 @@ def _font() -> str:
 def _text_lines(row: dict, font: str, width_mm: float, size: float = FONT_SIZE) -> list[str]:
     """Every field in full, wrapped to the text column instead of cut off."""
     conditions = " · ".join(part for part in (row["preconditioning_code"], row.get("piece_group")) if part)   # AR · Warp
-    fields = [row["project_number"], f'Sample {row["material_ref"]}', row["test_code"], conditions,
+    sample = str(row["material_ref"])
+    sample = sample if sample.lower().startswith("sample") else "Sample " + sample   # sheets often write "Sample A"
+    fields = [row["project_number"], sample, row["test_code"], conditions,
               f'Specimen {row["specimen_number"]:02d}',   # LabWare, sample, test and conditions above already name the stack
               ("DEMO " if row["is_demo"] else "") + "No. " + row["barcode_payload"]]
     width = width_mm * MM - 2 * SIDE - CODE - GAP

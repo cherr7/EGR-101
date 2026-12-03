@@ -247,7 +247,6 @@ def _prep_rows(reader, filename, header):
                         "material": material, "sample_count": sample_count, "sample_origin": sample_origin,
                         "comment_origin": comment_origin, "comment": comment, "carried": carried,
                         "test_origin": test_origin, "tested": reader.value(row, 2),
-                        "tested_is_formula": "formula" in reader.source(row, 2),
                         "notes": " ".join(reader.string(row, col) for col in range(7, comment_column + 1))})
     # The Comments cell names the samples. One merged cell can cover several
     # sample-count cells (Coats + Pants), which then take its names in order.
@@ -262,22 +261,6 @@ def _prep_rows(reader, filename, header):
         for sample_origin, size in groups_here.items():
             names[(origin, sample_origin)] = found[position:position + size]
             position += size
-    # Spares are never stated. They are the difference between pieces cut for every
-    # treatment row of a test (D x E) and that test's tested total (column B), when B
-    # is the template's formula. Panels (e.g. Trap Tear '1 24x18') are cut into
-    # several test specimens later, so a tested total above the pieces is not a spare.
-    spares = {}
-    for test_origin in dict.fromkeys(item["test_origin"] for item in records):
-        block_rows = [item for item in records if item["test_origin"] == test_origin]
-        first = block_rows[0]
-        tested, samples = first["tested"], first["sample_count"]
-        if (any(item["count"] is None for item in block_rows) or not first["tested_is_formula"]
-                or not samples or not isinstance(tested, (int, float)) or tested <= 0):
-            continue
-        conditioned = sum(item["count"] for item in block_rows) * int(samples)
-        if conditioned >= tested:
-            spares[test_origin] = {"test_conditioned_pieces": conditioned, "test_tested_total": int(tested),
-                                   "implied_spare_pieces": conditioned - int(tested)}
     rows, shown_test = [], None
     for item in records:
         row, active, treatment = item["row"], item["active"], item["treatment"]
@@ -292,7 +275,7 @@ def _prep_rows(reader, filename, header):
         row_warnings = []
         sample = item["material"]
         metadata = {"import_kind": "ppe_prep", "excel_row": row, "sample_released": released,
-                    "comments": item["comment"], "template_row": not active, **spares.get(item["test_origin"], {})}
+                    "comments": item["comment"], "template_row": not active}
         if not sample_number_column:
             if sample_count:
                 metadata["sample_count"] = sample_count

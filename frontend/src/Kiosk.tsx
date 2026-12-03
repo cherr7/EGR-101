@@ -319,7 +319,7 @@ export default function Kiosk({ config, healthy }: { config: Config; healthy: bo
             onClick={() => { clearFeedback(); setScope('stack') }}>Stack</button>
           <button type="button" aria-pressed={scope === 'specimen'} disabled={blocked}
             onClick={() => { clearFeedback(); setScope('specimen') }}>Individual</button>
-          <button type="button" aria-pressed={scope === 'test'} disabled={blocked} title="One scan moves every stack of this LabWare # and test"
+          <button type="button" aria-pressed={scope === 'test'} disabled={blocked} title="One scan moves every stack of this LabWare #, test and conditions (e.g. Flame AR, Warp and Fill)"
             onClick={() => { clearFeedback(); setScope('test') }}>Test</button>
         </div>
         <div className="scanner-network">
@@ -414,7 +414,7 @@ export default function Kiosk({ config, healthy }: { config: Config; healthy: bo
       {acknowledge && <Modal title="Early checkout" onClose={() => !busy && setAcknowledge(null)}>
         <div className="modal-body"><div className="notice warning">These haven’t finished 24 hours. Taking them out now records them as not fully conditioned.</div>
           {acknowledge.request.scope === 'test'
-            ? <><p>{acknowledge.result.message}</p><div className="early-list">{(acknowledge.result.specimens || []).map(s => <div key={s.id}><b>Stack {s.stack_id} · Specimen {specimenNumber(s.number)}</b><span>{elapsed(s.entered_at)} of 24h</span></div>)}</div></>
+            ? <><p>{acknowledge.result.message}</p><div className="early-list">{(acknowledge.result.specimens || []).map(s => <div key={s.id}><b>{[s.sample && (/^sample/i.test(s.sample) ? s.sample : `Sample ${s.sample}`), s.group, `Specimen ${specimenNumber(s.number)}`].filter(Boolean).join(' · ')}</b><span>{elapsed(s.entered_at)} of 24h</span></div>)}</div></>
             : <><div className="early-list">{early.map(s => <div key={s.id}><b>Specimen {specimenNumber(s.number)}</b><span>{elapsed(entryOf(s))} of 24h</span></div>)}</div>
               {!early.length && <p>{acknowledge.result.message}</p>}</>}
         </div>

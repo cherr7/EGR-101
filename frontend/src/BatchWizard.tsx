@@ -11,7 +11,6 @@ import BatchProgress from './BatchProgress'
 const REVIEW_KEY = 'fabric-tracker.prep-sheet.v4'
 const COLUMNS = [
   ['test', 'Test'],
-  ['tested_count', 'Total Number of Specimens to be Tested'],
   ['conditions', 'Conditions'],
   ['conditioning', 'Specimens per sample for Conditioning'],
   ['sample', 'Sample Number'],
@@ -123,7 +122,7 @@ function check(headers: Record<string, PrepHeader>, rows: PrepRow[]) {
 // Only what a reviewer compares against the workbook; internal import flags stay hidden.
 const METADATA_FIELDS = [
   ['comments', 'Comment'], ['sample_count', '# of samples'], ['sample_released', 'Sample released'],
-  ['implied_spare_pieces', 'Spare pieces (implied)'], ['shares_samples', 'Shares samples with another test'],
+  ['shares_samples', 'Shares samples with another test'],
 ] as const
 function SourceDetails({ row }: { row: PrepRow }) {
   const metadata = row.metadata || {}

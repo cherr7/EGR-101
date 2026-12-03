@@ -5,7 +5,7 @@ from datetime import timedelta
 from fastapi import HTTPException
 from sqlalchemy import select, text
 
-from .models import AuditEvent, ConditioningSession, MovementRequest, Specimen, Stack, Station, utcnow
+from .models import AuditEvent, ConditioningSession, Material, MovementRequest, Specimen, Stack, Station, utcnow
 from .schemas import split_request_id
 from .services import check_request_number, iso, resolve_code, snapshot
 
@@ -119,11 +119,12 @@ def process_movement(db, body):
 
 
 def _move_test(db, body, station, scanned_stack, request_id, finish):
-    """Test mode: one scan moves every specimen of every stack with the same project (LabWare #) and test,
-    across all samples and conditions. Each stack gets its own movement event, so undo stays per stack."""
+    """Test mode: one scan moves every specimen of every stack with the same project (LabWare #), test and
+    conditions (AR, 100L, …), across all samples and Warp/Fill groups. Other conditions are laundered and
+    conditioned at other times, so they stay put. Each stack gets its own movement event, so undo stays per stack."""
     stacks = list(db.scalars(select(Stack).where(
         Stack.project_id == scanned_stack.project_id, Stack.test_code == scanned_stack.test_code,
-        Stack.is_demo.is_(scanned_stack.is_demo)).order_by(Stack.id).with_for_update()
+        Stack.preconditioning_code == scanned_stack.preconditioning_code, Stack.is_demo.is_(scanned_stack.is_demo)).order_by(Stack.id).with_for_update()
         .execution_options(populate_existing=True)))
     scanned = next(s for s in stacks if s.id == scanned_stack.id)
     if body.expected_version is not None and body.expected_version != scanned.version:
@@ -141,17 +142,22 @@ def _move_test(db, body, station, scanned_stack, request_id, finish):
         changed = [p for p in specimens if p.id not in period]
     else:   # Only what is inside this room; the rest of the test may be elsewhere or not yet in.
         changed = [p for p in specimens if active[p.id] is not None and active[p.id].room_id == station.room_id]
+    name = f"{scanned.test_code} {scanned.preconditioning_code}"
     if not changed:
-        return finish("already_recorded", f"Nothing in test {scanned.test_code} left to record {body.direction} here; "
+        return finish("already_recorded", f"Nothing in {name} left to record {body.direction} here; "
                       "original timestamps preserved.", scanned)
     if body.direction == "OUT" and any(now < active[p.id].entered_at for p in changed):
         return finish("rejected", "The server clock is before the recorded entry. Check the timestamps before checkout.", scanned)
     hours = station.room.required_hours
+    materials = {m.id: m.material_ref for m in db.scalars(select(Material).where(Material.id.in_({s.material_id for s in stacks})))}
+    names = {s.id: (materials.get(s.material_id, ""), (s.source_metadata or {}).get("piece_group") or "") for s in stacks}
     early = [p for p in changed if body.direction == "OUT" and now < active[p.id].entered_at + timedelta(hours=hours)]
     if early and not body.acknowledge_early:
-        return finish("acknowledgment_required", f"{len(early)} specimen(s) in test {scanned.test_code} have not completed "
+        return finish("acknowledgment_required", f"{len(early)} specimen(s) in {name} have not completed "
                       f"{hours:g} hours. Acknowledge their early removal.", scanned,
-                      specimens=[{"id": p.id, "number": p.number, "stack_id": p.stack_id, "entered_at": iso(active[p.id].entered_at),
+                      specimens=[{"id": p.id, "number": p.number, "stack_id": p.stack_id,
+                                  "sample": names[p.stack_id][0], "group": names[p.stack_id][1],
+                                  "entered_at": iso(active[p.id].entered_at),
                                   "due_at": iso(active[p.id].entered_at + timedelta(hours=hours))}
                                  for p in sorted(early, key=lambda p: (p.stack_id, p.number))])
     if body.acknowledge_early and body.expected_version is None:
@@ -179,6 +185,7 @@ def _move_test(db, body, station, scanned_stack, request_id, finish):
                            actor=station.id, recorded_at=now, specimen_ids=[p.id for p in moving], room_id=station.room_id,
                            payload={"request_id": request_id, "station_id": station.id, "room_id": station.room_id,
                                     "occurred_at": iso(now), "scope": "test", "test_code": scanned.test_code,
+                                    "preconditioning_code": scanned.preconditioning_code,
                                     "early_exit_acknowledged": any(p in early for p in moving),
                                     "before": before, "after": snapshot(db, moving)})
         db.add(event)
@@ -191,5 +198,5 @@ def _move_test(db, body, station, scanned_stack, request_id, finish):
     db.flush()
     scanned_event = next((e for e in events if e.stack_id == scanned.id), events[0])
     return finish("committed", f"Recorded {body.direction} for {len(changed)} specimen(s) in {len(events)} "
-                  f"stack(s) of test {scanned.test_code}.", scanned, changed, event_id=scanned_event.id,
+                  f"stack(s) of {name}.", scanned, changed, event_id=scanned_event.id,
                   stack_ids=[e.stack_id for e in events], early_exit_acknowledged=bool(early))

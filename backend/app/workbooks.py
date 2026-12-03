@@ -325,7 +325,7 @@ def _prep_rows(reader, filename, header):
                          sample_type=reader.string(row, 6), cells=cells, metadata=metadata, row_warnings=row_warnings))
     if not filled:
         for item in rows[:1]:
-            item["metadata"]["warnings"].append("The sheet has no Oracle project or LabWare #. Enter one above the table.")
+            item["metadata"]["warnings"].append("The sheet has no LabWare #. Enter it above the table.")
     if unused:
         notes.append(f"{unused} template {'row' if unused == 1 else 'rows'} with no “# of samples” "
                      f"{'was' if unused == 1 else 'were'} left out: those tests are not part of this project.")
@@ -378,7 +378,7 @@ def _board_rows(reader, filename, header):
 
 
 ALIASES = {
-    "project_number": {"projectnumber", "project", "oracleproject", "oracle"},
+    "project_number": {"labware", "labwaredx", "labwarenumber", "projectnumber", "project", "oracleproject", "oracle"},
     "material_ref": {"materialref", "material", "sampleid", "materialid", "sampleidentifier", "samplenumber"},
     "test_code": {"testcode", "test", "testname"},
     "preconditioning_code": {"preconditioningcode", "treatment", "condition", "conditions", "laundering"},
@@ -405,7 +405,7 @@ def _table_rows(reader, filename, header, mapping):
         values = {name: reader.string(row, col) for name, col in mapping.items()}
         if not any(values.values()):
             continue
-        sheet = _grouped(reader.sheet.title, values["project_number"], headers)
+        sheet = _grouped(reader.sheet.title, "", headers, values["project_number"])   # the table's project is the LabWare #
         cells = {name: reader.source(row, col) for name, col in mapping.items()}
         rows.append(_row(sheet, test=values["test_code"], conditions=values["preconditioning_code"],
                          conditioning=values["specimen_count"], sample=values["material_ref"], cells=cells,

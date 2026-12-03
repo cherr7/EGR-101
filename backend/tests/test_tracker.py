@@ -34,7 +34,7 @@ def test_registration_identity_and_csv_preserve_project(client, stack_factory):
     assert client.put(f'/api/prep-drafts/{first["draft_id"]}', json=prep_sheet()).status_code == 409   # already registered
     csv = b"project_number,material_ref,test_code,preconditioning_code,specimen_count\nUL-2026-001,Other,T1,3L,2\nUL-2026-001,Next,T1,3L,4\n"
     draft = client.post("/api/prep-drafts/csv", files={"file": ("prep.csv", csv, "text/csv")}).json()
-    assert draft["headers"]["CSV"]["project_number"] == "UL-2026-001"
+    assert draft["headers"]["CSV"]["labware_number"] == "UL-2026-001"
     assert [(r["test"], r["sample"], r["conditioning"]) for r in draft["rows"]] == [("T1", "Other", "2"), ("", "Next", "4")]
     committed = client.post(f'/api/prep-drafts/{draft["id"]}/commit').json()
     assert detail(client, {"id": committed["stack_ids"][0]})["specimen_count"] == 2

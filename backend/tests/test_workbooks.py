@@ -158,7 +158,7 @@ def test_filled_project_sheet_names_samples_and_drops_unused_template_rows():
         ("Flame", "AR", "Sample A", 6), ("Flame", "100L", "Sample A", 6),
         ("Seams", "5L", "A", 6), ("Seams", "5L", "B", 6), ("Seams", "5L", "C", 6),
         ("Label Heat", "AR", "Sample A", None)]
-    assert all(r["project_number"] == "00073-LAB" and not r["metadata"]["template_row"] for r in rows)
+    assert all(r["project_number"] == "LW-0009D1" and not r["metadata"]["template_row"] for r in rows)   # LabWare #, not Oracle
     assert rows[0]["metadata"]["sample_released"] == "000111 (1-A)"
     assert rows[2]["metadata"]["cells"]["comments"]["cell"] == "K7"
     # One sheet row per sheet row: Seams is one row naming three samples, not three rows.
@@ -197,7 +197,7 @@ def test_tabular_import_preserves_alphanumeric_and_formatted_leading_zero_projec
              "A2": (73, 1), "B2": "MAT-A", "C2": "D5034", "D2": "AR", "E2": (10, 0),
              "A3": "AB-004", "B3": "MAT-B", "C3": "D2261", "D3": "5L", "E3": (4, 0)}
     result = inspect_workbook(workbook_bytes(cells), "table.xlsx")
-    assert [header["project_number"] for header in result["headers"].values()] == ["000073", "AB-004"]
+    assert [header["labware_number"] for header in result["headers"].values()] == ["000073", "AB-004"]
     assert [row["conditioning"] for row in result["rows"]] == ["10", "4"]
     assert [row["sample"] for row in result["rows"]] == ["MAT-A", "MAT-B"]
 
@@ -315,7 +315,7 @@ def test_note_row_above_header_does_not_become_project():
     shifted["B6"] = {"formula": "E6*20", "cached": 60}
     shifted["B8"] = {"formula": "E8*D8", "cached": 0}
     rows = stacks(inspect_workbook(workbook_bytes(shifted, merges=("A6:A7", "E6:E7")), "noted.xlsm"))
-    assert rows and all(row["project_number"] == "00042-LAB" for row in rows)
+    assert rows and all(row["project_number"] == "LW-0001D1" for row in rows)
 
 
 def test_seam_template_without_samples_heading_and_merged_instruction_row():

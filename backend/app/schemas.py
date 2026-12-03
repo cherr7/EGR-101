@@ -24,7 +24,7 @@ class PrepRow(BaseModel):
 
 class PrepHeader(BaseModel):
     """The values a prep sheet states once, above its table. Entered once, used for every row."""
-    project_number: str = Field(default="", max_length=120)   # Oracle project; LabWare # when blank
+    project_number: str = Field(default="", max_length=120)   # Oracle project: detail only; the LabWare # is the stack's project
     labware_number: str = Field(default="", max_length=120)
     standard: str = Field(default="", max_length=200)
     regime: str = Field(default="", max_length=200)

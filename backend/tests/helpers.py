@@ -10,6 +10,6 @@ def request_id(client, name="shared-door"):
 
 def prep_sheet(project="000000001234", material="COTTON-A", test="ASTM-D5034", treatment="AR", count=20, **header):
     """A one-row prep sheet in the draft's sheet layout."""
-    return {"headers": {"Preparation": {"project_number": project, **header}},
+    return {"headers": {"Preparation": {"labware_number": project, **header}},
             "rows": [{"sheet": "Preparation", "test": test, "conditions": treatment,
                       "conditioning": str(count), "sample": material}]}

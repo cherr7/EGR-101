@@ -154,7 +154,7 @@ def csv_draft(rows):
     headers, sheet_rows = {}, []
     for project, items in sheets.items():
         name = "CSV" if len(sheets) == 1 else "CSV " + project
-        headers[name] = {"project_number": project}
+        headers[name] = {"labware_number": project}   # the CSV project column is the LabWare #
         previous = None
         for row in items:
             test = row["test_code"].strip()

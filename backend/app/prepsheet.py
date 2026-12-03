@@ -1,6 +1,7 @@
 """Expand prep sheet rows into stacks.
 
-A blank Test repeats the one above. Project is the Oracle project, else the LabWare #.
+A blank Test repeats the one above. Project is the LabWare # (unique per job); the Oracle project is kept as detail, since one Oracle
+project spans several LabWare #s.
 One stack per sample number; the Conditioning column gives pieces per stack.
 """
 from __future__ import annotations
@@ -65,7 +66,8 @@ def numbered_samples(count: int) -> str:
 
 
 def header_project(header: dict) -> str:
-    return (header.get("project_number") or "").strip() or (header.get("labware_number") or "").strip()
+    """The stack's project number, printed at the top of every label: the LabWare #, never the Oracle project."""
+    return (header.get("labware_number") or "").strip()
 
 
 def resolve(headers: dict, rows: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -86,7 +88,7 @@ def resolve(headers: dict, rows: list[dict]) -> tuple[list[dict], list[dict]]:
         def problem(column, message):
             problems.append({"row": index, "sheet": sheet, "column": column, "message": message})
         if not project:
-            problem("project_number", "Enter the Oracle project or LabWare # for this sheet.")
+            problem("labware_number", "Enter the LabWare # for this sheet.")
         if not test:
             problem("test", "Enter the test.")
         if not treatment:

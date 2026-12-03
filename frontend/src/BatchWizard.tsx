@@ -78,7 +78,8 @@ function canonical(value: unknown): string {
   if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical((value as Record<string, unknown>)[key])).join(',') + '}'
   return JSON.stringify(value ?? null)
 }
-const projectOf = (header?: PrepHeader) => (header?.project_number || '').trim() || (header?.labware_number || '').trim()
+/** The LabWare # is the stack's project number (top of every label); the Oracle project is not unique. */
+const projectOf = (header?: PrepHeader) => (header?.labware_number || '').trim()
 const sheetOf = (review: Pick<Review, 'headers' | 'rows'>) => canonical({ headers: review.headers, rows: review.rows })
 const blankReview = (review: Review) => !review.draft && sheetOf(review) === sheetOf(fresh())
 
@@ -92,7 +93,7 @@ function check(headers: Record<string, PrepHeader>, rows: PrepRow[]) {
     const add = (column: string, message: string) => problems.push({ row: index, sheet: row.sheet, column, message })
     if (row.test.trim()) previous[row.sheet] = row.test.trim()
     const count = piecesPerSample(row.conditioning), samples = samplesOf(row.sample, row.metadata?.sample_count)
-    if (!projectOf(headers[row.sheet])) add('project_number', 'Enter the Oracle project or LabWare # for this sheet.')
+    if (!projectOf(headers[row.sheet])) add('labware_number', 'Enter the LabWare # for this sheet.')
     if (!previous[row.sheet]) add('test', 'Enter the test.')
     if (!row.conditions.trim()) add('conditions', 'Enter the conditions (treatment).')
     if (count === null) add('conditioning', 'Enter the pieces per sample, e.g. 6 or 5 Warp, 5 Fill.')
@@ -230,7 +231,7 @@ export default function BatchWizard({ config, healthy }: { config: Config; healt
   function jumpToProblem() {
     const first = problems[0]
     if (!first) return
-    const id = first.column === 'project_number' ? `prep-header-${first.sheet}-project_number` : `prep-${first.row}-${first.column}`
+    const id = first.column === 'labware_number' ? `prep-header-${first.sheet}-labware_number` : `prep-${first.row}-${first.column}`
     const input = document.getElementById(id)
     input?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
     input?.focus({ preventScroll: true })
@@ -368,8 +369,8 @@ export default function BatchWizard({ config, healthy }: { config: Config; healt
           <div className="prep-sheet-header" role="group" aria-label={`${sheet} header`}>
             {HEADER_FIELDS.map(([field, label]) => <label key={field}>{label}
               <input id={`prep-header-${sheet}-${field}`} value={header[field]} disabled={busy}
-                className={field === 'project_number' && !projectOf(header) ? 'unresolved' : ''}
-                placeholder={field === 'project_number' ? 'Oracle project or LabWare #' : ''}
+                className={field === 'labware_number' && !projectOf(header) ? 'unresolved' : ''}
+                placeholder={field === 'labware_number' ? 'Required' : ''}
                 onChange={e => setHeader(sheet, field, e.target.value)} />
             </label>)}
           </div>
